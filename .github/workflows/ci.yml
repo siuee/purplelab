@@ -32,6 +32,8 @@ jobs:
         working-directory: .
       - run: npm run prepare-app && npm test
       - run: sudo apt-get install -y xvfb && xvfb-run -a node --test --test-concurrency=1 test/smoke.test.js
+      # Ubuntu 24.04 runners block unprivileged user namespaces, which an unpacked Chromium sandbox needs.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: npm run dist:linux && xvfb-run -a node --test test/packaged.test.js
       - uses: actions/upload-artifact@v4
         with: { name: purplelab-linux, path: apps/desktop/release/*.AppImage, retention-days: 14 }
