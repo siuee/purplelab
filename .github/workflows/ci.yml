@@ -1,0 +1,49 @@
+# Builds and tests PURPLELAB. The Windows job builds the NSIS installer, which cannot be built in the
+# Linux container used during development. Nothing here deploys or publishes anything.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: node build.js
+      - run: node --test tests/domain.test.js tests/m5.test.js tests/m7.test.js
+      - run: CHROME=$(node -e "console.log(require('playwright').chromium.executablePath())") node --test --test-concurrency=1 tests/e2e.test.js tests/a11y.test.js
+  desktop-linux:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: apps/desktop } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm ci
+        working-directory: .
+      - run: npm run prepare-app && npm test
+      - run: sudo apt-get install -y xvfb && xvfb-run -a node --test --test-concurrency=1 test/smoke.test.js
+      - run: npm run dist:linux && xvfb-run -a node --test test/packaged.test.js
+      - uses: actions/upload-artifact@v4
+        with: { name: purplelab-linux, path: apps/desktop/release/*.AppImage, retention-days: 14 }
+  desktop-windows:
+    runs-on: windows-latest
+    defaults: { run: { working-directory: apps/desktop } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm run prepare-app && npm test
+      - run: npm run dist:win
+      - uses: actions/upload-artifact@v4
+        with: { name: purplelab-windows-installer, path: apps/desktop/release/*.exe, retention-days: 14 }

@@ -1,18 +1,18 @@
 # PURPLELAB
 
-**A detection-engineering and purple-team learning lab that runs entirely in one web page, on synthetic data.**
+**A detection-engineering and purple-team learning lab that runs in one web page or as a locked-down desktop app, on synthetic data, with an optional read-only import of your own lab logs.**
 
 You build a fictional adversary scenario from cards, a seeded simulator turns it into Sysmon-like telemetry, and you write detection rules with forms. Then you test those rules on labeled data, investigate the alerts in cases, check per-technique coverage and export an honest report. Guided Academy lessons walk you through each step.
 
-Nothing in PURPLELAB executes anything. Cards are descriptions, not actions. There are no commands, no network requests and no changes to your computer. Every event is synthetic and labelled that way everywhere, including in exports.
+Nothing in PURPLELAB executes anything. Cards are descriptions, not actions. There are no commands, no network requests and no changes to your computer. Simulated events are synthetic and labelled that way everywhere. If you import an exported lab log, every imported record is marked as imported, everywhere, including in reports.
 
 ![Scenario Studio](docs/screenshots/03-studio-after-run.png)
 
 ## Open it
 
-- **Just use it:** open `dist/index.html` in a modern browser (Chrome or Edge is tested). There's nothing to install and no server.
-- **Hosted copy:** the owner also has a private claude.ai artifact of the same file.
-- Your work is saved in this browser's local storage. Use **Settings & backup** to export a JSON backup or import one.
+- **In a browser:** open `dist/index.html` in a modern browser (Chrome or Edge is tested). There's nothing to install and no server. Your work is saved in this browser's local storage; use **Settings & backup** to export or import a JSON backup.
+- **As a desktop app:** see [Desktop app](#desktop-app) below. Work is saved in a SQLite database on your computer, with one-click backups and restore.
+- **Hosted copy:** the owner also has a private claude.ai artifact of the same page.
 
 ## What you can do
 
@@ -27,9 +27,10 @@ Nothing in PURPLELAB executes anything. Cards are descriptions, not actions. The
 | **SOC cases** | Group alerts into a case and record a hypothesis, benign alternatives and a recommendation. The **evidence graph** shows parents, children and unobserved parents, and selecting a process highlights its whole chain. A timeline lists the events in order. |
 | **Coverage** | A matrix with one state per technique: detected, missed, inconclusive, rule tested, telemetry available, simulated or not tested. The states are worked out from your runs, alerts and recorded tests. It shows counts with their scope, with no single score. |
 | **ATT&CK subset** | Five techniques with tactics, platforms and links, plus what in your workspace touches each one. |
-| **Academy** | Lessons 1–10 plus a capstone. Each lesson has a concept text, a step diagram, optional narration (on-device voices only) with a transcript and speed control, tasks checked from your saved work, hints, a quiz with explanations, and saved progress. |
-| **Reports** | Covers the whole workspace, one run or one case. You can preview it and export HTML or JSON. Every report has a synthetic-data watermark, can replace user and host names, and includes exact source records, rule versions, recorded tests, coverage counts and limitations. |
-| **Settings & backup** | Shows where your data is kept, export/import (checked first and applied all at once), reset and reduced motion. |
+| **Academy** | All 12 modules, including module 11 on importing authorized lab data safely. Each lesson has a concept text, a step diagram, optional narration (on-device voices only) with a transcript and speed control, tasks checked from your saved work, hints, a quiz with explanations, and saved progress. |
+| **Reports** | Covers the whole workspace, one run or one case. You can preview it and export HTML or JSON. Every report carries a watermark that matches its data (synthetic, replayed fixtures, or imported data marked sensitive), replaces user names and removes command lines by default, and includes exact source records, rule versions, recorded tests, coverage counts and limitations. |
+| **Lab and import** | The fictional lab topology and mode. Replay three bundled synthetic fixtures (CSV, Winlogbeat NDJSON, Event Viewer XML), or import your own exported Sysmon log read-only: strict size and depth limits, unsafe XML refused, duplicates and unsupported event types skipped and counted, a before-and-after redaction preview, and a three-part scope confirmation. Imported data is checked by your enabled rules once and shows up in Telemetry, Alerts, Detection Studio datasets and Reports with its provenance. |
+| **Settings & backup** | Shows where your data is kept, export/import (checked first and applied all at once), reset and reduced motion. In the desktop app: database backups (newest 10 kept) and a validated restore. |
 
 Six scenario templates are included: process tree basics, the beginner discovery model with benign lookalikes, file activity, DNS activity, registry observation and a multi-stage SOC exercise.
 
@@ -41,23 +42,47 @@ Six scenario templates are included: process tree basics, the beginner discovery
 - **Untrusted text stays text.** Imported or typed text is always shown as text. Reports escape every value and contain no scripts. The in-app preview runs in a sandboxed frame.
 - **Ground truth can't reach rules.** Training labels are stored apart from events and are never passed to the evaluator.
 - **Honest results.** "Unknown" is never counted as "clean". Metrics show N/A for zero denominators. Coverage shows counts instead of a score, and everything is watermarked as synthetic.
-- **Import is all-or-nothing.** Import checks size, schema, card kinds, rule trees, event shapes and references before anything changes.
+- **Import is all-or-nothing.** Backup import checks size, schema, card kinds, rule trees, event shapes and references before anything changes. Log import builds the whole dataset, validates the workspace and saves, or adds nothing.
+- **Log import is read-only and minimal.** PURPLELAB only reads a file you pick; it never connects to a log source. XML with a DOCTYPE, entity declarations or processing instructions is refused. Only fields PURPLELAB uses are kept. Command lines are removed and user names masked by default. Your own files are always stored as "authorized import", never as synthetic, and need a scope confirmation.
+- **Desktop app is locked down.** Sandboxed renderer with context isolation and no Node access, a strict hash-based CSP with no network, no localhost server, every non-app request cancelled, permissions and new windows denied, seven validated IPC calls and nothing that runs commands. Electron fuses turn off Node-mode, `NODE_OPTIONS` and the inspector in packaged builds.
+
+## Desktop app
+
+The desktop app in `apps/desktop` wraps the same page in Electron and stores your work in SQLite (via sql.js, no native modules).
+
+```
+npm install                     # in the repository root (Playwright, axe-core)
+cd apps/desktop && npm install  # Electron, sql.js, electron-builder
+npm start                       # build the page and open the app
+npm run dist:linux              # AppImage and an unpacked folder in apps/desktop/release/
+npm run dist:win                # Windows NSIS installer (run this on Windows)
+npm run dist:winzip             # Windows portable zip (can be built on Linux)
+```
+
+Data lives in the app's user-data folder (`purplelab.sqlite` plus `backups/`). Nothing is synced or sent anywhere.
+
+What was verified here: the Linux build was built, started and checked; the Windows zip was built but not run; the Windows installer could not be built in this container (see [docs/TESTLOG.md](docs/TESTLOG.md)). The GitHub Actions workflow in `.github/workflows/ci.yml` builds and tests the installer on Windows. Builds are not code-signed, so Windows SmartScreen and macOS Gatekeeper will warn.
 
 ## Build and test
 
 ```
-npm install                                   # Playwright, only needed for browser tests
+npm install                                   # Playwright and axe-core, only needed for tests
 python3 -m venv .venv && .venv/bin/pip install pysigma   # only needed for the Sigma check
-node build.js                                 # inlines src/ into dist/index.html
-node --test tests/domain.test.js tests/m5.test.js
+node build.js                                 # inlines src/ and fixtures/ into dist/index.html
+node --test tests/domain.test.js tests/m5.test.js tests/m7.test.js
 node --test tests/sigma.test.js
 node --test --test-concurrency=1 tests/e2e.test.js       # set CHROME=/path/to/chrome if needed
+node --test tests/a11y.test.js
+cd apps/desktop && npm run prepare-app && npm test       # desktop storage, IPC and CSP
+xvfb-run -a node --test --test-concurrency=1 test/smoke.test.js   # real Electron; run as a normal user, not root
 ```
 
-The latest run passed 53 of 53 tests:
-- 31 unit tests
-- 10 Sigma exports validated with pySigma
-- 21 end-to-end tests in real Chrome, including a keyboard-only journey and a check that no network requests are made
+The latest run passed 88 of 88 tests:
+- 45 unit tests, including 14 for the importer (unsafe XML, limits, CSV quoting, dedupe, redaction, provenance)
+- 11 Sigma exports validated with pySigma
+- 24 end-to-end tests in real Chrome, including fixture replay, an authorized import with scope confirmation, a keyboard-only journey and a check that no network requests are made
+- An axe-core WCAG A/AA scan of every page: no violations
+- 17 desktop tests: SQLite storage and backups, IPC validation, CSP, the real Electron app under its sandbox, and the packaged Linux build
 
 See [docs/TESTLOG.md](docs/TESTLOG.md) for exactly what ran and the requirement-to-test table.
 
@@ -68,17 +93,24 @@ src/domain.js     engine: card registry, validator, seeded scheduler, rule evalu
                   cases/coverage/evidence graph, Sigma subset, templates, import checks and migrations
 src/academy.js    lessons, task checks, quiz grading
 src/report.js     report data, HTML and JSON
+src/importer.js   bounded read-only log import: JSON, NDJSON, CSV, XML; normalization, dedupe, redaction
 src/app.js        user interface (plain JavaScript, no framework)
 src/style.css, src/index.template.html
+fixtures/         three synthetic replay fixtures (same records in CSV, NDJSON and XML)
 build.js          produces the single self-contained dist/index.html
-tests/            unit, Sigma (pySigma) and Playwright end-to-end tests
+apps/desktop/     Electron main process, preload, IPC, CSP, SQLite storage, tests, packaging config
+tests/            unit, Sigma (pySigma), Playwright end-to-end and axe-core tests
+tools/            fixture generator
 docs/             DECISIONS.md, TESTLOG.md, screenshots/
+.github/workflows CI for web, Linux desktop and the Windows installer
 ```
 
 ## Limitations
 
-- **Synthetic only.** The records look like Sysmon events but are not real Windows events. Results say nothing about real-world detection.
-- **Browser storage.** Data lives in one browser profile. Clearing site data deletes it, and very large runs can exceed the storage quota; the header says when a save fails. Run history keeps 5 runs, plus any runs used by a case.
+- **Simulated data is synthetic.** The records look like Sysmon events but are not real Windows events. Results say nothing about real-world detection.
+- **Import is narrow.** Event IDs 1, 3, 11, 13 and 22 only; other types are skipped and counted. Only mapped fields are kept. Imported data has no technique ground truth, so it never changes coverage. `.evtx` must be exported to XML first. Tested on the bundled fixtures and edge cases, not on a range of real third-party exports.
+- **Browser storage.** In the browser, data lives in one profile. Clearing site data deletes it, and large runs or imports can exceed the storage quota; the import is then rolled back and the header says so. The desktop app has no such limit. Run history keeps 5 simulation runs (plus any used by a case) and up to 5 imported datasets.
+- **Desktop builds** are unsigned. The Windows installer was not built or run in this environment; the Linux build was. macOS was not attempted.
 - **Tested environment.** The tests ran on desktop Chrome only. Firefox, Safari, touch input and screen readers were not tested.
 - **ATT&CK data.** It's a hand-copied set of 5 techniques, not a pinned STIX release.
 - **Sigma export** covers a documented subset only and is not full Sigma compliance.
@@ -90,10 +122,11 @@ docs/             DECISIONS.md, TESTLOG.md, screenshots/
 |---|---|
 | M0 Foundation, M1 Scenario Studio, M2 Telemetry, M3 Detection | Done |
 | M4 SOC cases, evidence trace, coverage, Sigma subset | Done |
-| M5 Academy | Done (module 11 waits for M7) |
+| M5 Academy | Done, all 12 modules |
+| M6 Desktop: Electron shell, SQLite, backups, restore, accessibility pass | Done. Linux package built and verified; Windows zip built; Windows installer built by CI on Windows |
+| M7 Read-only replay and authorized import, Lab and import page | Done |
 | M8 Reports | Report export done; portfolio screenshots and walkthrough still to come |
-| M6 Desktop packaging (SQLite, Windows installer) | Not started: needs a Windows build environment |
-| M7 Optional read-only import of authorized lab Sysmon exports, plus Lab manager | Not started |
+| Managing real lab machines (start, snapshot, reset) | Not built on purpose: needs its own authorization design |
 | Later: live isolated telemetry | Out of scope until it has its own threat model |
 
 Design decisions and the defaults chosen along the way are in [docs/DECISIONS.md](docs/DECISIONS.md).

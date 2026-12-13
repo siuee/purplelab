@@ -70,8 +70,20 @@ function loadWorkspace() {
   return r.ws;
 }
 let saveTimer = null;
+let deskSaving = Promise.resolve(true);
+function deskSave() {
+  const text = JSON.stringify(ws);
+  deskSaving = deskSaving.then(() => DESK.save(text)).then(r => {
+    if (r && r.ok) { store.ok = true; store.at = new Date(); store.msg = ''; } else { store.ok = false; store.msg = 'Not saved: ' + ((r && r.errors && r.errors[0]) || 'the database refused the write.'); }
+    renderSave(); return store.ok;
+  }, e => { store.ok = false; store.msg = 'Not saved: ' + String(e && e.message || e).slice(0, 120); renderSave(); return false; });
+  return deskSaving;
+}
+// Saves at once and reports whether it worked (used for all-or-nothing steps such as imports).
+async function saveNow() { if (DESK) { clearTimeout(saveTimer); return deskSave(); } save(true); return store.ok; }
 function save(now) {
   clearTimeout(saveTimer);
+  if (DESK) { if (now) deskSave(); else saveTimer = setTimeout(deskSave, 350); return; }
   const go = () => {
     try { localStorage.setItem(KEY, JSON.stringify(ws)); store.ok = true; store.at = new Date(); store.msg = ''; }
     catch (e) { store.ok = false; store.msg = /quota/i.test(String(e && e.name) + e) ? 'Not saved: browser storage is full. Delete old runs or export a backup in Settings.' : 'Not saved: browser storage is blocked here. Export a backup in Settings.'; }
@@ -79,14 +91,25 @@ function save(now) {
   };
   if (now) go(); else saveTimer = setTimeout(go, 350);
 }
+function renderMode() {
+  const b = $('#modeBadge'); if (!b) return;
+  const imp = ws.runs.filter(r => r.kind === 'import');
+  const real = imp.some(r => r.source.provenance === 'authorized_import');
+  b.textContent = real ? 'SIMULATION + AUTHORIZED IMPORT · provenance on every record' : imp.length ? 'SIMULATION + FIXTURE REPLAY · no real data' : 'SIMULATION MODE · synthetic data only';
+  b.classList.toggle('imp', real);
+  b.title = real ? 'This workspace holds log data you imported and confirmed you may use. Every imported record is marked "authorized import". Nothing is collected live and nothing goes over the network.'
+    : 'All data is generated in this app or replayed from bundled synthetic fixtures. Nothing runs on your computer and nothing goes over the network.';
+}
 function renderSave() {
+  renderMode();
   const el = $('#save');
   el.classList.toggle('bad', !store.ok);
-  el.textContent = store.ok ? (store.at ? 'Saved in this browser at ' + store.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Local workspace (this browser only)') : store.msg;
+  el.textContent = store.ok ? (store.at ? (DESK ? 'Saved to the local database at ' : 'Saved in this browser at ') + store.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : (DESK ? 'Local database on this computer' : 'Local workspace (this browser only)')) : store.msg;
   el.title = el.textContent;
 }
 
-let ws = loadWorkspace();
+const DESK = window.PLDesktop || null; // present only in the desktop app (narrow, validated API)
+let ws = DESK ? freshWorkspace() : loadWorkspace();
 const ui = {
   page: 'home', sel: null, connectFrom: null, zoom: 1, valid: null, inspector: true,
   tel: { runId: null, q: '', eid: '', host: '', node: '', frozen: null, labels: false, selEvent: null },
@@ -800,7 +823,7 @@ function renderDetection() {
     h('div', { class: 'split3' },
       h('div', { class: 'col' },
         h('div', { class: 'row' }, h('button', { class: 'pri', onclick: newRule }, 'New rule'), h('button', { onclick: dupRule }, 'Duplicate')),
-        h('div', { class: 'rlist', role: 'list', 'aria-label': 'Rules' }, ws.rules.map(x => h('button', { role: 'listitem', 'aria-pressed': String(x.id === r.id), onclick: () => { d.ruleId = x.id; d.result = null; d.cmp = null; d.target = 'draft'; renderDetection(); } },
+        h('div', { class: 'rlist', role: 'group', 'aria-label': 'Rules' }, ws.rules.map(x => h('button', { 'aria-pressed': String(x.id === r.id), onclick: () => { d.ruleId = x.id; d.result = null; d.cmp = null; d.target = 'draft'; renderDetection(); } },
           h('div', null, x.draft.title || '(untitled)'), h('div', { class: 'small mut' }, (latest(x) ? 'v' + latest(x).version : 'no saved version') + ' · ' + (x.enabled ? 'enabled' : 'disabled') + (draftChanged(x) ? ' · draft edited' : '')))))),
       h('div', { class: 'pane' },
         h('div', { class: 'row', style: 'justify-content:space-between' }, h('h2', { style: 'margin:0' }, 'Rule editor'), h('span', { id: 'drafttag', class: 'tag' })),
@@ -1255,8 +1278,8 @@ function renderAcademy() {
     h('div', { class: 'split', style: 'grid-template-columns:250px minmax(0,1fr)' },
       h('div', { class: 'col' },
         h('p', { class: 'small mut' }, doneCount + ' of ' + A.LESSONS.length + ' lessons complete'),
-        h('div', { class: 'alist', role: 'list', 'aria-label': 'Lessons' },
-          states.map(([l, s]) => h('button', { role: 'listitem', id: 'les-' + l.id, 'aria-pressed': String(l.id === lesson.id), onclick: () => pick(l.id) },
+        h('div', { class: 'alist', role: 'group', 'aria-label': 'Lessons' },
+          states.map(([l, s]) => h('button', { id: 'les-' + l.id, 'aria-pressed': String(l.id === lesson.id), onclick: () => pick(l.id) },
             h('div', null, l.n + '. ' + l.title), h('div', { class: 'small ' + (s.done ? 'ok' : 'mut') }, s.done ? '✓ complete' : s.tasksDone + '/' + s.tasks.length + ' tasks · quiz ' + (s.best === null ? 'not taken' : s.best + '/' + l.quiz.length)))),
           A.LOCKED.map(l => h('button', { disabled: true, title: l.why }, h('div', null, l.n + '. ' + l.title), h('div', { class: 'small mut' }, 'Not available: ' + l.why))))),
       h('div', { class: 'col' },
@@ -1378,9 +1401,13 @@ function renderAttack() {
 }
 
 // ---------- settings & backup ----------
-function exportObj() { return Object.assign({}, ws, { exportedAt: nowISO(), watermark: 'Synthetic training data generated by PURPLELAB. Not real telemetry.' }); }
+function exportObj() {
+  const real = ws.runs.some(r => r.kind === 'import' && r.source.provenance === 'authorized_import');
+  return Object.assign({}, ws, { exportedAt: nowISO(), watermark: real ? 'PURPLELAB training workspace. CONTAINS IMPORTED LOG DATA (authorized import, redacted at import). Treat as sensitive.' : 'Synthetic training data generated by PURPLELAB. Not real telemetry.' });
+}
 async function exportJSON(name, obj) { return exportText(name, JSON.stringify(obj, null, 2)); }
 async function exportText(name, text) {
+  if (DESK) { const r = await DESK.exportFile(name, text); if (r && r.ok) toast('Saved ' + name + '.'); else if (!(r && r.cancelled)) toast('Export failed: ' + ((r && r.errors && r.errors[0]) || 'unknown error'), 'e'); return; }
   if (dl) { try { await dl.save({ filename: name, data: text }); toast('Download offered: ' + name); return; } catch (e) { toast('Download declined or unavailable, so the JSON was copied instead.', 'w'); } }
   try { await navigator.clipboard.writeText(text); toast('Copied ' + (text.length < 2048 ? text.length + ' characters' : Math.round(text.length / 1024) + ' KB') + ' to the clipboard.'); }
   catch (e) { const ta = $('#exportText'); if (ta) { ta.value = text; ta.select(); } toast('Clipboard blocked. The JSON is in the export box in Settings: select all and copy.', 'w'); }
@@ -1402,7 +1429,7 @@ function labStage(text, meta) {
 }
 function labRedOpts() { const R = ui.lab.red; return { dropCommandLine: R.dropCommandLine, maskUsers: R.maskUsers, maskHosts: R.maskHosts, terms: R.termsText.split(',').map(x => x.trim()).filter(Boolean) }; }
 function labCanCommit() { const L = ui.lab; return !!L.pending && (L.pending.provenance === 'replay' || (L.scope.authorized && L.scope.exportFile && L.scope.reviewed)); }
-function labCommit() {
+async function labCommit() {
   const L = ui.lab, P = L.pending;
   if (!labCanCommit()) { toast('Confirm the scope first.', 'w'); return; }
   const imports = ws.runs.filter(r => r.kind === 'import');
@@ -1418,8 +1445,7 @@ function labCommit() {
   ws.runs.push(run);
   const errs = PL.validateWorkspace(ws);
   if (errs.length) { ws.runs.pop(); toast('Import refused: ' + errs[0], 'e'); return; }
-  save(true);
-  if (!store.ok && !window.PLDesktop) { ws.runs.pop(); save(true); toast('Import not saved: ' + store.msg + ' Nothing was added.', 'e'); return; }
+  if (!(await saveNow())) { const msg = store.msg; ws.runs = ws.runs.filter(r => r.id !== run.id); await saveNow(); toast('Import not saved: ' + msg + ' Nothing was added.', 'e'); renderLab(); return; }
   L.pending = null;
   toast('Imported ' + run.events.length + ' events as "' + run.scenarioTitle + '" with ' + run.alerts.length + ' alerts from your enabled rules.');
   renderLab();
@@ -1434,16 +1460,16 @@ async function labDelete(run) {
 }
 function labPreviewTable(P) {
   const rows = IMP.preview(P.records, labRedOpts(), 3);
-  return h('div', { class: 'tbl' }, h('table', { class: 'stack', 'aria-label': 'Redaction preview' },
-    h('thead', null, h('tr', null, ['Record', 'Field', 'In the file', 'Will be stored'].map(x => h('th', null, x)))),
+  return h('div', { class: 'tbl', tabindex: '0', role: 'region', 'aria-label': 'Redaction preview, scrollable' }, h('table', { class: 'stack', 'aria-label': 'Redaction preview' },
+    h('thead', null, h('tr', null, ['Field', 'In the file', 'Will be stored'].map(x => h('th', { scope: 'col' }, x)))),
     h('tbody', null, rows.flatMap((r, i) => {
       const keys = [...new Set(['Host', ...Object.keys(r.before.fields)])];
-      return keys.map((k, j) => {
+      return [h('tr', { class: 'rechead' }, h('th', { colspan: '3', scope: 'colgroup' }, 'Record ' + (i + 1) + ' · event ID ' + r.before.eventId))].concat(keys.map(k => {
         const b = k === 'Host' ? r.before.host : r.before.fields[k], a = k === 'Host' ? r.after.host : r.after.fields[k];
         const changed = String(b) !== String(a);
-        return h('tr', { class: changed ? 'chg' : '' }, h('td', { class: 'mono' }, j ? '' : String(i + 1) + ' · ID ' + r.before.eventId), h('td', { class: 'mono' }, k),
-          h('td', { class: 'mono' }, b === undefined ? '' : String(b)), h('td', { class: 'mono' + (a === undefined ? ' unk' : '') }, a === undefined ? 'removed' : String(a) + (changed ? '  (masked)' : '')));
-      });
+        return h('tr', { class: changed ? 'chg' : '' }, h('td', { class: 'mono' }, k),
+          h('td', { class: 'mono' }, b === undefined ? '' : String(b)), h('td', { class: 'mono' + (a === undefined ? ' unk' : '') }, a === undefined ? 'removed' : String(a) + (changed ? ' (masked)' : '')));
+      }));
     }))));
 }
 function renderLab() {
@@ -1521,10 +1547,17 @@ function renderWorkspace() {
     h('div', { class: 'split' },
       h('div', { class: 'col' },
         h('div', { class: 'pane' }, h('h2', null, 'Where your work is kept'),
-          h('p', null, store.ok ? 'Your workspace is saved in this browser’s local storage (' + Math.round(size / 1024) + ' KB). It stays on this device and in this browser profile only: it is not synced, and clearing site data deletes it.' : store.msg),
-          h('p', { class: 'small mut' }, 'Run history keeps the last ' + MAX_RUNS + ' runs. Export a backup to keep anything longer or to move it to another device.')),
+          DESK ? h('p', null, store.ok ? 'Your workspace is saved in a SQLite database in this app’s user data folder' + (desk.info ? ' (' + desk.info.dataDir + ')' : '') + '. It stays on this computer and is not synced. About ' + Math.round(size / 1024) + ' KB of data.' : store.msg)
+            : h('p', null, store.ok ? 'Your workspace is saved in this browser’s local storage (' + Math.round(size / 1024) + ' KB). It stays on this device and in this browser profile only: it is not synced, and clearing site data deletes it.' : store.msg),
+          h('p', { class: 'small mut' }, 'Run history keeps the last ' + MAX_RUNS + ' simulation runs, plus up to ' + MAX_IMPORTS + ' imported datasets. Export a backup to keep anything longer or to move it to another device.')),
+        DESK ? h('div', { class: 'pane', id: 'deskBackups' }, h('h2', null, 'Database backups'),
+          h('p', { class: 'small mut' }, 'Copies of the database kept next to it. The newest 10 are kept. Restoring checks the backup fully first and backs up the current state before replacing it.'),
+          h('div', { class: 'row' }, h('button', { class: 'pri', id: 'deskBackup', onclick: deskBackupNow }, 'Back up now'), h('button', { onclick: deskRefreshBackups }, 'Refresh list')),
+          desk.backups ? (desk.backups.length ? h('div', { class: 'col', style: 'margin-top:8px' },
+            h('div', { class: 'fld' }, h('label', { for: 'deskSel' }, 'Backup'), h('select', { id: 'deskSel', onchange: e => { desk.restoreSel = e.target.value; } }, desk.backups.map(b => opt(b.name, b.name + ' · ' + Math.round(b.bytes / 1024) + ' KB', b.name === desk.restoreSel)))),
+            h('button', { class: 'warn', id: 'deskRestore', onclick: deskRestore }, 'Restore selected backup')) : h('p', { class: 'small mut' }, 'No backups yet.')) : null) : null,
         h('div', { class: 'pane' }, h('h2', null, 'Export backup'),
-          h('p', { class: 'small mut' }, 'A versioned JSON file (schema ' + PL.SCHEMA + ' v' + PL.SCHEMA_VERSION + ') with scenarios, rules and versions, runs, alerts and notes. Marked as synthetic data.'),
+          h('p', { class: 'small mut' }, 'A versioned JSON file (schema ' + PL.SCHEMA + ' v' + PL.SCHEMA_VERSION + ') with scenarios, rules and versions, runs, imported datasets, alerts and notes. ' + (ws.runs.some(r => r.kind === 'import' && r.source.provenance === 'authorized_import') ? 'It contains data you imported, so it is marked as sensitive.' : 'Marked as synthetic data.')),
           h('div', { class: 'row' }, h('button', { class: 'pri', onclick: () => exportJSON('purplelab-workspace.json', exportObj()) }, dl ? 'Download backup' : 'Copy backup JSON'),
             h('button', { onclick: () => { $('#exportText').value = JSON.stringify(exportObj(), null, 2); toast('Backup JSON shown below.'); } }, 'Show JSON')),
           h('textarea', { id: 'exportText', rows: '6', readonly: true, 'aria-label': 'Backup JSON', style: 'margin-top:8px' })),
@@ -1544,10 +1577,29 @@ function renderWorkspace() {
           h('button', { class: 'warn', onclick: resetDemo }, 'Reset workspace')),
         h('div', { class: 'pane' }, h('h2', null, 'What this build is'),
           h('ul', { class: 'small' },
-            h('li', null, 'A browser MVP covering milestones M0 to M4: shell, Scenario Studio, seeded scheduler, telemetry, visual rules, rule tests, alerts, SOC cases with an evidence graph, a coverage matrix and Sigma-subset export.'),
-            h('li', null, 'Every event is synthetic. There is no VM, no live collection, no import of real logs and no desktop package yet.'),
+            h('li', null, (DESK ? 'The desktop app' : 'The browser build') + ' covering milestones M0 to M7: Scenario Studio, seeded scheduler, telemetry, visual rules and tests, alerts, SOC cases, coverage, Sigma-subset export, Academy, reports, and read-only replay and import.'),
+            h('li', null, 'Simulated events are synthetic. Imported events keep their provenance ("replay" or "authorized import") everywhere. There is no VM, no agent and no live collection.'),
             h('li', null, 'No network requests, no command input, no code evaluation. Rules are typed condition trees.'),
-            h('li', null, 'Not built yet: lab manager, Academy lessons, reports, replay import, minimap, desktop package.'))))));
+            DESK && desk.info ? h('li', null, 'Desktop ' + desk.info.version + ' · Electron ' + desk.info.electron + ' · database schema ' + desk.info.schema + '.') : null,
+            h('li', null, 'Deliberately not built: managing real lab machines, live telemetry, and anything that runs commands.'))))));
+  if (DESK && desk.backups === null) deskRefreshBackups();
+}
+async function deskRefreshBackups() { const r = await DESK.listBackups(); desk.backups = r && r.ok ? r.backups : []; if (!desk.restoreSel && desk.backups[0]) desk.restoreSel = desk.backups[0].name; if (ui.page === 'workspace') renderWorkspace(); }
+async function deskBackupNow() {
+  if (!(await saveNow())) { toast('Save failed, so no backup was made: ' + store.msg, 'e'); return; }
+  const r = await DESK.backup('manual');
+  if (r && r.ok) { toast('Backup saved: ' + r.name + (r.pruned.length ? ' (' + r.pruned.length + ' oldest removed)' : '')); desk.restoreSel = r.name; } else toast('Backup failed: ' + ((r && r.errors && r.errors[0]) || 'unknown'), 'e');
+  deskRefreshBackups();
+}
+async function deskRestore() {
+  const name = desk.restoreSel; if (!name) return;
+  if (!(await confirmBox('Restore this backup?', 'Your current workspace is replaced by "' + name + '". A safety backup of the current state is made first.', 'Restore', true))) return;
+  const r = await DESK.restore(name);
+  if (!r || !r.ok) { toast('Restore refused: ' + ((r && r.errors && r.errors[0]) || 'unknown'), 'e'); return; }
+  const p = PL.parseWorkspace(r.text);
+  if (!p.ok) { toast('Restore refused: ' + p.errors[0], 'e'); return; }
+  stopLive(true); ws = p.ws; undo.past = []; undo.future = []; ui.sel = null; ui.det.ruleId = ws.rules[0] ? ws.rules[0].id : null; ui.det.result = null; ui.tel.runId = null; ui.al.sel = null;
+  toast('Backup restored. Safety copy: ' + r.safetyBackup); desk.backups = null; render();
 }
 function showImport(r) {
   const out = $('#impOut');
@@ -1584,6 +1636,21 @@ $('#collapse').addEventListener('click', () => { const s = $('#shell'); s.classL
 window.addEventListener('hashchange', route);
 if (window.claude && typeof window.claude.use === 'function') window.claude.use('downloads').then(d => { dl = d; if (ui.page === 'workspace') renderWorkspace(); }).catch(() => {});
 if (window.innerWidth < 1180) $('#shell').classList.add('collapsed');
-applyMotion(); renderSave(); route();
+async function boot() {
+  if (DESK) {
+    try {
+      const r = await DESK.load();
+      if (r && r.ok && r.text) {
+        const p = PL.parseWorkspace(r.text);
+        if (p.ok) { ws = p.ws; for (const run of ws.runs) if (run.status === 'playing') run.status = 'paused'; ui.det.ruleId = ws.rules[0] ? ws.rules[0].id : null; store.at = null; }
+        else setTimeout(() => toast('The local database could not be read, so the demo was loaded instead: ' + p.errors[0], 'e'), 300);
+      } else if (r && r.ok) deskSave();
+      desk.info = (await DESK.info()) || null;
+    } catch (e) { store.ok = false; store.msg = 'Local database unavailable: ' + String(e && e.message || e).slice(0, 120); }
+  }
+  applyMotion(); renderSave(); route();
+}
+const desk = { info: null, backups: null, restoreSel: '' };
+boot();
 window.__purplelab = { get ws() { return ws; }, get live() { return live; }, PL };
 }

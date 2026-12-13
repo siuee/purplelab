@@ -1,0 +1,81 @@
+{
+  "name": "purplelab-desktop",
+  "productName": "PURPLELAB",
+  "version": "0.7.0",
+  "description": "PURPLELAB detection-engineering lab: offline desktop shell with SQLite storage. Synthetic data and read-only imports only.",
+  "main": "main.js",
+  "private": true,
+  "license": "UNLICENSED",
+  "author": "PURPLELAB",
+  "scripts": {
+    "prepare-app": "node ../../build.js && node scripts/copy-app.js",
+    "start": "npm run prepare-app && electron .",
+    "test": "node --test test/storage.test.js test/ipc.test.js test/csp.test.js",
+    "test:smoke": "npm run prepare-app && xvfb-run -a node --test test/smoke.test.js",
+    "dist:linux": "npm run prepare-app && electron-builder --linux dir AppImage -p never",
+    "dist:win": "npm run prepare-app && electron-builder --win nsis --x64 -p never",
+    "test:packaged": "xvfb-run -a node --test test/packaged.test.js",
+    "dist:winzip": "npm run prepare-app && electron-builder --win zip --x64 -p never"
+  },
+  "dependencies": {
+    "sql.js": "1.17.0"
+  },
+  "devDependencies": {
+    "@electron/fuses": "1.8.0",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "lab.purplelab.desktop",
+    "productName": "PURPLELAB",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "ipc.js",
+      "storage.js",
+      "csp.js",
+      "app/**",
+      "node_modules/sql.js/dist/sql-wasm.js",
+      "node_modules/sql.js/dist/sql-wasm.wasm",
+      "node_modules/sql.js/package.json",
+      "package.json"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/sql.js/dist/sql-wasm.wasm"
+    ],
+    "linux": {
+      "target": [
+        "dir",
+        "AppImage"
+      ],
+      "category": "Education",
+      "syncDesktopName": true
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "grantFileProtocolExtraPrivileges": false
+    },
+    "publish": null
+  },
+  "desktopName": "purplelab.desktop"
+}

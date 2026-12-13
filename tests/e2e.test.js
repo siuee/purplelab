@@ -475,6 +475,7 @@ test('M7 authorized import: unsafe XML refused, scope confirmation required, com
   assert.deepEqual([run.source.scope.authorized, run.source.scope.exportFile, run.source.scope.reviewed], [true, true, true]);
   const all = JSON.stringify(run.events);
   assert.ok(!/NOT-A-REAL-TOKEN|casey\.test|LAB-WS09/.test(all), all.slice(0, 300));
+  assert.match(await page.locator('#modeBadge').innerText(), /AUTHORIZED IMPORT/);
   await goto('reports');
   await page.selectOption('#rpscope', 'run');
   await page.selectOption('#rprun', run.id);
@@ -486,6 +487,7 @@ test('M7 authorized import: unsafe XML refused, scope confirmation required, com
   await page.click('button[aria-label="Delete ' + run.scenarioTitle + '"]');
   await page.click('#modal button.warn');
   assert.equal((await ws()).runs.filter(r => r.kind === 'import').length, 1);
+  assert.match(await page.locator('#modeBadge').innerText(), /FIXTURE REPLAY/);
 });
 
 test('M7 Academy module 11 is available and its replay task is checked from state', async () => {

@@ -184,3 +184,9 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
 tr.chg td{background:rgba(210,153,34,.10)}
 fieldset.scope{border:1px solid #b54708;border-radius:8px;padding:8px 12px;margin:10px 0;display:flex;flex-direction:column;gap:6px}
 fieldset.scope legend{padding:0 6px;font-weight:600}
+/* A11Y-02: keep secondary text and severity colors readable on selected (blue) list items */
+[aria-pressed=true] .mut,[aria-pressed=true] .small.mut{color:#dfe6f3}
+[aria-pressed=true] .sev-medium,[aria-pressed=true] .sev-low,[aria-pressed=true] .sev-high,[aria-pressed=true] .sev-informational{color:#fff;font-weight:600}
+.mode.imp{border-color:#b54708;color:#ffd8a8;background:rgba(181,71,8,.15)}
+tr.rechead th{background:var(--s3);text-align:left;font-weight:600}
+table[aria-label="Redaction preview"] td{word-break:break-all}
