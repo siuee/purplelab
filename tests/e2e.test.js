@@ -30,14 +30,12 @@ test.after(async () => { await browser.close(); });
 
 test('M0/M4 shell: every route renders, demo dataset loads, disabled items explain why', async () => {
   await page.waitForSelector('#p-home h1');
-  for (const h of ['home', 'studio', 'telemetry', 'detection', 'alerts', 'cases', 'coverage', 'attack', 'academy', 'reports', 'workspace']) {
+  for (const h of ['home', 'studio', 'telemetry', 'detection', 'alerts', 'cases', 'coverage', 'attack', 'academy', 'reports', 'lab', 'workspace']) {
     await goto(h);
     assert.ok(await page.locator('#p-' + h).isVisible(), h + ' visible');
     assert.ok((await page.locator('#p-' + h).innerText()).length > 20, h + ' has content');
   }
-  const disabled = page.locator('nav button[disabled]');
-  assert.equal(await disabled.count(), 1);
-  assert.match(await disabled.first().innerText(), /planned M7/);
+  assert.equal(await page.locator('nav button[disabled]').count(), 0, 'nothing is left disabled as not built after M7');
   await goto('home'); await shot('01-home');
 });
 
@@ -359,8 +357,8 @@ test('M5 templates and registry model: create from template, run, filter event 1
 
 test('M5 Academy: tasks tick from workspace state, hints, diagram, quiz feedback, pass, manual task', async () => {
   await goto('academy');
-  assert.equal(await page.locator('#p-academy .alist button:not([disabled])').count(), 11);
-  assert.match(await page.locator('#p-academy .alist button[disabled]').innerText(), /M7/);
+  assert.equal(await page.locator('#p-academy .alist button:not([disabled])').count(), 12);
+  assert.equal(await page.locator('#p-academy .alist button[disabled]').count(), 0);
   await page.click('#les-visual-rules');
   const ex = () => page.locator('#p-academy .steps').innerText();
   assert.equal(((await ex()).match(/✓ Done/g) || []).length, 2, 'both tasks already satisfied by earlier work');
@@ -411,6 +409,95 @@ test('M8 Reports: case-scoped preview is watermarked, redacted, script-free; exp
   assert.match(await page.frameLocator('#rpframe').locator('body').innerText(), /trainee/);
   await page.check('#rpusers');
   await shot('12-report');
+});
+
+test('M7 replay a bundled fixture: preview, redaction, provenance banners, alerts and a rule test on imported data', async () => {
+  await goto('lab');
+  await page.click('button[data-fx="fx-csv"]');
+  await page.waitForSelector('#labsum');
+  const sum = await page.locator('#p-lab').innerText();
+  assert.match(sum, /Supported events kept\s*19/);
+  assert.match(sum, /Duplicates skipped\s*1/);
+  assert.match(sum, /event 5 × 1, event 12 × 1/);
+  const pv = await page.locator('table[aria-label="Redaction preview"]').innerText();
+  assert.match(pv, /alex\.demo/); assert.match(pv, /USER-1/); assert.match(pv, /removed/);
+  assert.equal(await page.locator('#scAuth').count(), 0, 'fixtures need no scope confirmation');
+  await shot('20-lab-preview');
+  await page.click('#labCommit');
+  let w = await ws();
+  const run = w.runs.find(r => r.kind === 'import');
+  assert.ok(run);
+  assert.equal(run.events.length, 19);
+  assert.ok(run.events.every(e => e.provenance === 'replay' && !/alex\.demo|CommandLine/i.test(e.raw + JSON.stringify(e.fields))));
+  assert.equal(Object.keys(run.labels).length, 19);
+  assert.match(await page.locator('#p-lab').innerText(), /Imported datasets \(1 of 5\)/);
+  await page.click('#p-lab button:has-text("Open")');
+  await page.waitForSelector('#p-telemetry.on');
+  assert.match(await page.locator('#p-telemetry').innerText(), /Replay of a bundled synthetic fixture/);
+  await page.selectOption('#teid', '3');
+  assert.equal(await page.locator('#p-telemetry tbody tr').count(), 2);
+  await page.locator('#p-telemetry tbody tr').first().click();
+  assert.match(await page.locator('#p-telemetry .pane.sticky').innerText(), /replay \(replayed synthetic fixture file/);
+  await page.selectOption('#teid', '');
+  // Rule test on the imported dataset records an evaluation.
+  await goto('detection');
+  await page.selectOption('#dds', run.id);
+  await page.selectOption('#dtg', 'v1');
+  await page.click('#runtest');
+  w = await ws();
+  assert.ok(w.evaluations.some(e => e.datasetId === run.id), 'evaluation on imported data recorded');
+  await goto('alerts');
+  if (run.alerts.length) assert.match(await page.locator('#p-alerts').innerText(), /replay/);
+});
+
+test('M7 authorized import: unsafe XML refused, scope confirmation required, command lines dropped, report watermark changes', async () => {
+  await goto('lab');
+  const xxe = '<?xml version="1.0"?><!DOCTYPE r [<!ENTITY x SYSTEM "file:///etc/passwd">]><Events><Event><System><EventID>1</EventID></System><EventData><Data Name="Image">&x;</Data></EventData></Event></Events>';
+  await page.setInputFiles('#labFile', { name: 'evil.xml', mimeType: 'text/xml', buffer: Buffer.from(xxe) });
+  await page.waitForSelector('#p-lab .valbox.err');
+  assert.match(await page.locator('#p-lab .valbox.err').innerText(), /DOCTYPE/);
+  const before = (await ws()).runs.length;
+  const csv = 'EventID,Computer,UtcTime,Image,ParentImage,User,CommandLine\n1,LAB-WS09,2026-02-01 08:00:00.000,C:\\Lab\\ExampleApp.exe,C:\\Lab\\DocViewer.exe,LAB\\casey.test,"C:\\Lab\\ExampleApp.exe --token=NOT-A-REAL-TOKEN"\n1,LAB-WS09,2026-02-01 08:00:05.000,C:\\Lab\\Notepad.exe,C:\\Lab\\Explorer.exe,LAB\\casey.test,C:\\Lab\\Notepad.exe\n';
+  await page.setInputFiles('#labFile', { name: 'my-lab.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await page.waitForSelector('#labsum');
+  assert.ok(await page.locator('#labCommit').isDisabled(), 'blocked until scope is confirmed');
+  await page.check('#scAuth'); await page.check('#scFile');
+  assert.ok(await page.locator('#labCommit').isDisabled());
+  await page.check('#scRev');
+  await page.fill('#redTerms', 'LAB-WS09'); await page.locator('#redTerms').dispatchEvent('change');
+  await page.waitForTimeout(100);
+  assert.ok(await page.locator('#scRev').isChecked(), 'confirmations survive a redaction change');
+  await page.click('#labCommit');
+  const w = await ws();
+  assert.equal(w.runs.length, before + 1);
+  const run = w.runs.find(r => r.source && r.source.fileName === 'my-lab.csv');
+  assert.equal(run.source.provenance, 'authorized_import');
+  assert.deepEqual([run.source.scope.authorized, run.source.scope.exportFile, run.source.scope.reviewed], [true, true, true]);
+  const all = JSON.stringify(run.events);
+  assert.ok(!/NOT-A-REAL-TOKEN|casey\.test|LAB-WS09/.test(all), all.slice(0, 300));
+  await goto('reports');
+  await page.selectOption('#rpscope', 'run');
+  await page.selectOption('#rprun', run.id);
+  await page.waitForTimeout(150);
+  const html = await page.locator('#rpframe').getAttribute('srcdoc');
+  assert.match(html, /CONTAINS IMPORTED LOG DATA/);
+  // Delete the authorized dataset again; the replay stays.
+  await goto('lab');
+  await page.click('button[aria-label="Delete ' + run.scenarioTitle + '"]');
+  await page.click('#modal button.warn');
+  assert.equal((await ws()).runs.filter(r => r.kind === 'import').length, 1);
+});
+
+test('M7 Academy module 11 is available and its replay task is checked from state', async () => {
+  await goto('academy');
+  await page.click('#les-import-safely');
+  const t = await page.locator('#p-academy').innerText();
+  assert.match(t, /Import authorized lab Sysmon data/);
+  assert.equal(await page.locator('#p-academy button[disabled]').filter({ hasText: 'Not available' }).count(), 0);
+  const w = await ws();
+  const L = await page.evaluate(() => { const A = window.PLAcademy; const ws = window.__purplelab.ws; return A.lessonState(ws, A.LESSONS.find(l => l.id === 'import-safely')).tasks.map(x => x.done); });
+  assert.deepEqual(L.slice(0, 2), [true, true]);
+  assert.ok(w);
 });
 
 test('DATA-01 reload restores rules, runs, triage and journey progress', async () => {
@@ -465,7 +552,7 @@ test('SEC-02 oversized import is rejected', async () => {
 });
 
 test('A11Y-01 (partial) every visible control has an accessible name; studio usable at 1024x768', async () => {
-  for (const h of ['home', 'studio', 'telemetry', 'detection', 'alerts', 'cases', 'coverage', 'attack', 'academy', 'reports', 'workspace']) {
+  for (const h of ['home', 'studio', 'telemetry', 'detection', 'alerts', 'cases', 'coverage', 'attack', 'academy', 'reports', 'lab', 'workspace']) {
     await goto(h);
     const unnamed = await page.evaluate(() => [...document.querySelectorAll('button, select, input, textarea')].filter(el => el.offsetParent !== null).filter(el => {
       const name = (el.getAttribute('aria-label') || el.textContent || '').trim();

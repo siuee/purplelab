@@ -13,4 +13,5 @@ add('host-guid', r => { r.root.children.push(C('Host', 'equals', 'LAB-WS01'), C(
 add('dns', r => { r.eventIds = [22]; r.attack = []; r.root.children = [C('QueryName', 'endswith', '.invalid')]; });
 add('file', r => { r.eventIds = [11]; r.attack = ['T1074']; r.root.children = [C('TargetFilename', 'contains', '\\Staging\\')]; });
 add('registry', r => { r.eventIds = [13]; r.attack = []; r.root.children = [C('TargetObject', 'contains', '\\ExampleLab\\Inventory'), C('Details', 'startswith', 'fictional')]; });
+add('network', r => { r.eventIds = [3]; r.attack = []; r.root.children = [C('DestinationHostname', 'endswith', '.example-lab.invalid'), C('DestinationPort', 'equals', '443')]; });
 require('fs').writeFileSync(process.argv[2], JSON.stringify(cases));

@@ -177,3 +177,10 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
 .qopt{display:flex;margin:4px 0;font-size:14px}
 .rpframe{width:100%;height:calc(100vh - 220px);min-height:420px;border:1px solid var(--line);border-radius:6px;background:#fff}
 @media (prefers-reduced-motion:reduce){.dsteps li{transition:none}}
+/* M7 lab and import */
+.banner.imp{border-color:#b54708;background:rgba(181,71,8,.15);color:#ffd8a8}
+.topo{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:8px 0}
+.topo .host{display:flex;flex-direction:column;gap:2px;border:1px solid var(--line,#30363d);border-radius:8px;padding:8px}
+tr.chg td{background:rgba(210,153,34,.10)}
+fieldset.scope{border:1px solid #b54708;border-radius:8px;padding:8px 12px;margin:10px 0;display:flex;flex-direction:column;gap:6px}
+fieldset.scope legend{padding:0 6px;font-weight:600}

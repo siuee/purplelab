@@ -242,6 +242,31 @@
       ],
     },
     {
+      id: 'import-safely', n: 11, title: 'Import authorized lab Sysmon data (optional)',
+      goal: 'Bring exported lab logs in read-only, with scope confirmation, redaction and honest provenance, and compare them with simulated data.',
+      concept: [
+        'Simulated telemetry is clean by design. Real logs are messier: fields are missing, event types you do not model appear, and records repeat. Practicing on exported lab data closes that gap, but only if it is done carefully.',
+        'PURPLELAB never collects logs itself. It reads a file that you export and choose: JSON or NDJSON (for example from Winlogbeat), CSV, or the XML that Event Viewer or wevtutil writes. Binary .evtx files are not read. The file is parsed with strict limits on size, records, columns and nesting, and XML with a document type, entity declarations or processing instructions is refused outright, because those features can make a parser read other files or expand a few bytes into gigabytes.',
+        'Before an authorized import is saved you confirm three things: that you own the data or are allowed to use it, that it is an exported file and not a live connection, and that you have looked at the redaction preview. Command lines are dropped by default, because they often hold passwords, tokens and personal paths. User names are masked by default, and you can mask host names and any other terms you list.',
+        'Every imported record keeps its provenance. Replayed fixtures are marked "replay", your own files "authorized import", and neither is ever called synthetic. Reports that include imported data carry a different watermark and say that the results are a training exercise. Imported runs do not change technique coverage, because a file has no ground truth unless it carries labels.',
+      ],
+      diagram: [['Export', 'You export a lab log to a file'], ['Choose', 'File picker only; nothing is fetched'], ['Check', 'Limits, safe parsing, dedupe'], ['Redact', 'Preview, then confirm scope'], ['Compare', 'Same rules, honest provenance']],
+      tasks: [
+        { id: 'imp-replay', text: 'Replay one of the bundled fixture files on the Lab and import page.', check: ws => ws.runs.some(r => r.kind === 'import' && r.source && r.source.provenance === 'replay') },
+        { id: 'imp-compare', text: 'Record a rule test on an imported dataset (Detection Studio, choose the imported run as the dataset).', check: ws => evals(ws).some(e => ws.runs.some(r => r.kind === 'import' && r.id === e.datasetId)) },
+        { id: 'imp-redact', manual: true, text: 'Open the redaction preview for a fixture and compare the before and after columns. Mark this done when you can say which fields were removed or masked and why.' },
+      ],
+      hints: ['Open "Lab and import" from the left menu.', 'Under "Bundled fixtures", pick the CSV fixture: it carries labels, so you get precision and recall.', 'In Detection Studio, the dataset list includes imported runs that have labels.'],
+      expected: 'An imported run appears in Telemetry with a "replay" provenance banner, and a rule test on it is recorded.',
+      trouble: 'If the import is refused, the message names the limit or the XML feature that was rejected. Fixtures never need the scope confirmation, because they are synthetic replays.',
+      quiz: [
+        { q: 'Why is an XML file with a DOCTYPE refused?', options: ['It is too old', 'Document type declarations can define entities that read other files or expand without limit', 'Sysmon never writes XML', 'It is slower'], answer: 1, why: 'Refusing DTDs removes external entity and entity expansion attacks entirely.' },
+        { q: 'Which field is dropped by default during import?', options: ['Image', 'EventID', 'CommandLine', 'Host'], answer: 2, why: 'Command lines often contain secrets and personal data.' },
+        { q: 'What provenance does a record from your own exported log get?', options: ['synthetic', 'replay', 'authorized_import', 'none'], answer: 2, why: 'Imported data is never presented as synthetic.' },
+        { q: 'Why don\'t imported runs change the coverage matrix?', options: ['A bug', 'A file has no ground truth about techniques unless it is labeled, and labels are not technique proof', 'Coverage is disabled', 'Imports are too small'], answer: 1, why: 'Coverage is built from modeled cards, where the technique is known by construction.' },
+      ],
+    },
+    {
       id: 'capstone', n: 12, title: 'Capstone: your own exercise',
       goal: 'Design a scenario, detect it, investigate it and report on it on your own.',
       concept: [
@@ -266,7 +291,7 @@
       ],
     },
   ];
-  const LOCKED = [{ n: 11, title: 'Import authorized lab Sysmon data (optional)', why: 'Needs the read-only authorized import mode, planned for milestone M7. Not available in this build.' }];
+  const LOCKED = [];
 
   function lessonState(ws, lesson) {
     const rec = (ws.academy && ws.academy.lessons[lesson.id]) || { manual: [], quizAttempts: [], hints: 0 };

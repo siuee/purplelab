@@ -5,7 +5,7 @@
   'use strict';
 
   const SCHEMA = 'purplelab.workspace';
-  const SCHEMA_VERSION = 3;
+  const SCHEMA_VERSION = 4;
   const LIMITS = {
     maxNodes: 100, maxEvents: 10000, maxEventsPerNode: 200, maxDuration: 3600,
     maxLabel: 60, maxValue: 200, maxConds: 30, maxDepth: 4, maxBackground: 500,
@@ -81,7 +81,7 @@
   };
 
   const FIELDS = {
-    EventID: { desc: 'Sysmon-like event type: 1 process creation, 11 file creation, 22 DNS query.', numeric: true },
+    EventID: { desc: 'Sysmon-like event type: 1 process creation, 3 network connection (imported data only), 11 file creation, 13 registry value set, 22 DNS query.', numeric: true },
     Host: { desc: 'Fictional host that recorded the event.' },
     Image: { desc: 'Full path of the program that started (or that performed the action).' },
     ParentImage: { desc: 'Program that started this process. Missing when the telemetry dropout model removes it.' },
@@ -94,13 +94,21 @@
     Details: { desc: 'Data written to the registry value (event 13). Fictional text.' },
     ProcessGuid: { desc: 'Stable identifier of the process. Better than PID for correlation.' },
     ParentProcessGuid: { desc: 'Stable identifier of the parent process.' },
+    CommandLine: { desc: 'Command line recorded for a process start. Only present in imported data, and dropped by default during import because it often holds secrets or personal data.' },
+    DestinationHostname: { desc: 'Remote host name of a network connection (event 3). Imported data only.' },
+    DestinationIp: { desc: 'Remote address of a network connection (event 3). Imported data only.' },
+    DestinationPort: { desc: 'Remote port of a network connection (event 3). Imported data only.', numeric: true },
+    Protocol: { desc: 'Network protocol of a connection (event 3). Imported data only.' },
+    Initiated: { desc: 'Whether the local process started the connection (event 3). Imported data only.' },
   };
   const OPERATORS = {
     equals: 'equals', contains: 'contains', startswith: 'starts with', endswith: 'ends with', exists: 'exists',
     gt: '>', gte: '≥', lt: '<', lte: '≤',
   };
   const NUMERIC_OPS = ['gt', 'gte', 'lt', 'lte'];
-  const EVENT_TYPES = { 1: 'Process creation', 11: 'File creation', 13: 'Registry value set', 22: 'DNS query' };
+  const EVENT_TYPES = { 1: 'Process creation', 3: 'Network connection', 11: 'File creation', 13: 'Registry value set', 22: 'DNS query' };
+  const RUN_KINDS = ['simulation', 'import'];
+  const PROVENANCE = ['synthetic', 'replay', 'authorized_import'];
   const SEVERITIES = ['informational', 'low', 'medium', 'high'];
   const DISPOSITIONS = ['new', 'needs investigation', 'benign', 'suspicious', 'insufficient evidence'];
 
@@ -399,7 +407,7 @@
     if (!isObj(rule)) return ['Rule is not an object.'];
     if (typeof rule.title !== 'string' || !rule.title.trim() || rule.title.length > 80) errs.push('Title must be 1 to 80 characters.');
     if (!SEVERITIES.includes(rule.severity)) errs.push('Pick a severity.');
-    if (!Array.isArray(rule.eventIds) || rule.eventIds.some(x => !EVENT_TYPES[x])) errs.push('Event scope must be 1, 11, 13 or 22.');
+    if (!Array.isArray(rule.eventIds) || rule.eventIds.some(x => !EVENT_TYPES[x])) errs.push('Event scope must be 1, 3, 11, 13 or 22.');
     if (!Array.isArray(rule.attack) || rule.attack.some(x => !ATTACK.techniques.some(t => t.id === x))) errs.push('ATT&CK tags must come from the catalogue.');
     if (typeof rule.description !== 'string' || rule.description.length > 500) errs.push('Description is limited to 500 characters.');
     if (typeof rule.fpNotes !== 'string' || rule.fpNotes.length > 500) errs.push('False-positive notes are limited to 500 characters.');
@@ -523,13 +531,24 @@
     if (!Array.isArray(ws.runs) || ws.runs.length > LIMITS.maxRuns) errs.push('Run list missing or too long.');
     else ws.runs.forEach((r, i) => {
       if (!isObj(r) || typeof r.id !== 'string' || !ID_RE.test(r.id)) { errs.push('Run ' + (i + 1) + ' has an invalid id.'); return; }
+      if (!RUN_KINDS.includes(r.kind)) { errs.push('Run ' + (i + 1) + ' has an unknown kind.'); return; }
       if (!Array.isArray(r.events) || r.events.length > LIMITS.maxEvents) { errs.push('Run ' + (i + 1) + ' events missing or over budget.'); return; }
       const evIds = new Set();
       for (const e of r.events) {
         if (!isObj(e) || typeof e.id !== 'string' || !isObj(e.fields) || !EVENT_TYPES[e.event_id] || typeof e.raw !== 'string' || e.raw.length > 20000) { errs.push('Run ' + (i + 1) + ' has a malformed event.'); return; }
         if (Object.values(e.fields).some(v => typeof v !== 'string' && typeof v !== 'number')) { errs.push('Run ' + (i + 1) + ' event fields must be text or numbers.'); return; }
-        if (!['synthetic', 'replay', 'authorized_import'].includes(e.provenance)) { errs.push('Run ' + (i + 1) + ' event has unknown provenance.'); return; }
+        if (!PROVENANCE.includes(e.provenance)) { errs.push('Run ' + (i + 1) + ' event has unknown provenance.'); return; }
+        if (r.kind === 'import' && e.provenance === 'synthetic') { errs.push('Run ' + (i + 1) + ' is an import but an event claims to be synthetic.'); return; }
+        if (r.kind !== 'import' && e.provenance !== 'synthetic') { errs.push('Run ' + (i + 1) + ' is a simulation but an event is marked as imported.'); return; }
         evIds.add(e.id);
+      }
+      if (r.kind === 'import') {
+        const src = r.source;
+        if (!isObj(src) || !PROVENANCE.includes(src.provenance) || src.provenance === 'synthetic' || typeof src.fileName !== 'string' || src.fileName.length > 200 ||
+          !['json', 'ndjson', 'csv', 'xml'].includes(src.format) || !isObj(src.redaction) || !isObj(src.stats)) errs.push('Run ' + (i + 1) + ' import details are missing or malformed.');
+        else if (src.provenance === 'authorized_import' && !(isObj(src.scope) && src.scope.authorized === true && src.scope.exportFile === true && src.scope.reviewed === true))
+          errs.push('Run ' + (i + 1) + ' is an authorized import without a recorded scope confirmation.');
+        else if (r.events.some(e => e.provenance !== src.provenance)) errs.push('Run ' + (i + 1) + ' mixes provenance values.');
       }
       if (!Array.isArray(r.alerts)) errs.push('Run ' + (i + 1) + ' alert list missing.');
       else for (const a of r.alerts) {
@@ -651,6 +670,8 @@
     let ws = obj;
     if (ws.schemaVersion === 1) ws = Object.assign({}, ws, { schemaVersion: 2, cases: [], evaluations: [] });
     if (ws.schemaVersion === 2) ws = Object.assign({}, ws, { schemaVersion: 3, academy: { lessons: {} } });
+    // v3 -> v4: runs gain a kind ('simulation' or 'import'). Every earlier run was a simulation.
+    if (ws.schemaVersion === 3) ws = Object.assign({}, ws, { schemaVersion: 4, runs: Array.isArray(ws.runs) ? ws.runs.map(r => isObj(r) && !r.kind ? Object.assign({}, r, { kind: 'simulation' }) : r) : ws.runs });
     return ws === obj ? { ws: obj, migrated: false } : { ws, migrated: true, from };
   }
 
@@ -783,8 +804,8 @@
   }
 
   // ---- Sigma subset export. Only what maps cleanly; everything else is reported, not guessed. ----
-  const SIGMA_LOGSOURCE = { 1: 'process_creation', 11: 'file_event', 13: 'registry_set', 22: 'dns_query' };
-  const SIGMA_FIELD = { Image: 'Image', ParentImage: 'ParentImage', User: 'User', IntegrityLevel: 'IntegrityLevel', TargetFilename: 'TargetFilename', QueryName: 'QueryName', TargetObject: 'TargetObject', Details: 'Details', ProcessGuid: 'ProcessGuid', ParentProcessGuid: 'ParentProcessGuid', Host: 'Computer' };
+  const SIGMA_LOGSOURCE = { 1: 'process_creation', 3: 'network_connection', 11: 'file_event', 13: 'registry_set', 22: 'dns_query' };
+  const SIGMA_FIELD = { Image: 'Image', ParentImage: 'ParentImage', User: 'User', IntegrityLevel: 'IntegrityLevel', TargetFilename: 'TargetFilename', QueryName: 'QueryName', TargetObject: 'TargetObject', Details: 'Details', ProcessGuid: 'ProcessGuid', ParentProcessGuid: 'ParentProcessGuid', Host: 'Computer', CommandLine: 'CommandLine', DestinationHostname: 'DestinationHostname', DestinationIp: 'DestinationIp', DestinationPort: 'DestinationPort', Protocol: 'Protocol', Initiated: 'Initiated' };
   const SIGMA_MOD = { equals: '', contains: '|contains', startswith: '|startswith', endswith: '|endswith', exists: '|exists', gt: '|gt', gte: '|gte', lt: '|lt', lte: '|lte' };
   const SIGMA_LEVEL = { informational: 'informational', low: 'low', medium: 'medium', high: 'high' };
   function fnv(str, seed) { let h = seed >>> 0; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h >>> 0; }
@@ -812,6 +833,7 @@
         let val;
         if (node.op === 'exists') val = 'true';
         else if (NUMERIC_OPS.includes(node.op)) val = String(Number(node.value));
+        else if (node.op === 'equals' && FIELDS[node.field].numeric && /^\d{1,9}$/.test(node.value)) val = String(Number(node.value));
         else { if (node.caseSensitive) key += '|cased'; val = yq(sigmaLiteral(node.value)); }
         const name = 'selection_' + (sels.length + 1);
         sels.push({ name, key, val });
@@ -844,7 +866,7 @@
     return { yaml: lines.join('\n') + '\n', unsupported, warnings };
   }
 
-  const api = { SCHEMA, SCHEMA_VERSION, LIMITS, HOSTS, HOST_IDS, ATTACK, KINDS, FIELDS, OPERATORS, NUMERIC_OPS, SEVERITIES, DISPOSITIONS, VIRTUAL_START,
+  const api = { RUN_KINDS, PROVENANCE, SCHEMA, SCHEMA_VERSION, LIMITS, HOSTS, HOST_IDS, ATTACK, KINDS, FIELDS, OPERATORS, NUMERIC_OPS, SEVERITIES, DISPOSITIONS, VIRTUAL_START,
     PLError, mulberry32, newNode, validateScenario, generateRun, evaluateRule, evalCond, and3, or3, not3, validateRule, describeLogic, metrics, Runner,
     validateWorkspace, parseWorkspace, starterRuleDraft, beginnerScenario, fixtures, T, F, U,
     CASE_STATUS, COVERAGE_STATES, EVENT_TYPES, templates, fromTemplate, migrateWorkspace, evidenceGraph, traceSet, coverage, toSigma, sigmaLiteral, stableUuid };

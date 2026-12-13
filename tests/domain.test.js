@@ -199,7 +199,7 @@ function sampleWorkspace() {
     schema: PL.SCHEMA, schemaVersion: PL.SCHEMA_VERSION, exportedAt: '2026-12-13T00:00:00Z',
     scenarios: [PL.beginnerScenario()],
     rules: [{ id: 'rule-1', enabled: true, draft: clone(rule), versions: [{ version: 1, savedAt: 'x', rule }] }],
-    runs: [{ id: 'run-1', scenarioId: 'sc-beginner', scenarioSnapshot: PL.beginnerScenario(), events: plan.events, labels: plan.labels, alerts: runner.alerts, pinned: runner.pinned, status: 'done' }],
+    runs: [{ id: 'run-1', kind: 'simulation', scenarioId: 'sc-beginner', scenarioSnapshot: PL.beginnerScenario(), events: plan.events, labels: plan.labels, alerts: runner.alerts, pinned: runner.pinned, status: 'done' }],
     settings: {}, progress: {}, cases: [], evaluations: [], academy: { lessons: {} },
   };
 }
@@ -232,19 +232,19 @@ test('engine source contains no dynamic code execution or network APIs', () => {
 });
 
 // ---------------- M4 ----------------
-test('M4/M5 v1 and v2 workspace files are migrated to v3 without losing data', () => {
+test('M4/M5 v1 and v2 workspace files are migrated to the current version without losing data', () => {
   const ws = sampleWorkspace();
-  const v1 = clone(ws); v1.schemaVersion = 1; delete v1.cases; delete v1.evaluations; delete v1.academy;
-  const v2 = clone(ws); v2.schemaVersion = 2; delete v2.academy;
+  const v1 = clone(ws); v1.schemaVersion = 1; delete v1.cases; delete v1.evaluations; delete v1.academy; v1.runs.forEach(r => delete r.kind);
+  const v2 = clone(ws); v2.schemaVersion = 2; delete v2.academy; v2.runs.forEach(r => delete r.kind);
   const r2 = PL.parseWorkspace(JSON.stringify(v2));
   assert.equal(r2.ok, true, r2.errors.join(' ')); assert.equal(r2.migratedFrom, 2); assert.deepEqual(r2.ws.academy, { lessons: {} }); assert.deepEqual(r2.ws.cases, v2.cases);
   const r = PL.parseWorkspace(JSON.stringify(v1));
   assert.equal(r.ok, true, r.errors.join(' '));
   assert.equal(r.migratedFrom, 1);
-  assert.equal(r.ws.schemaVersion, 3);
+  assert.equal(r.ws.schemaVersion, PL.SCHEMA_VERSION);
   assert.deepEqual(r.ws.academy, { lessons: {} });
   assert.deepEqual(r.ws.cases, []); assert.deepEqual(r.ws.evaluations, []);
-  assert.deepEqual(r.ws.runs, v1.runs); assert.deepEqual(r.ws.rules, v1.rules); assert.deepEqual(r.ws.scenarios, v1.scenarios);
+  assert.deepEqual(r.ws.runs, v1.runs.map(x => Object.assign({}, x, { kind: 'simulation' }))); assert.deepEqual(r.ws.rules, v1.rules); assert.deepEqual(r.ws.scenarios, v1.scenarios);
 });
 
 test('M4 cases must reference alerts that exist; bad evaluations rejected', () => {

@@ -4,6 +4,7 @@
 const PL = globalThis.PL;
 const KEY = 'purplelab.workspace.v1';
 const MAX_RUNS = 5;
+const MAX_IMPORTS = 5;
 const W = 180, H = 74;
 const clone = o => JSON.parse(JSON.stringify(o));
 const $ = (s, r = document) => r.querySelector(s);
@@ -120,13 +121,14 @@ const PAGES = [
   { id: 'attack', ic: 'M', t: 'ATT&CK subset' },
   { id: 'academy', ic: 'L', t: 'Academy' },
   { id: 'reports', ic: 'R', t: 'Reports' },
+  { id: 'lab', ic: 'I', t: 'Lab and import' },
   { id: 'workspace', ic: 'W', t: 'Settings & backup' },
 ];
-const LATER = [['Lab manager', 'M7']];
+const LATER = [];
 function renderNav() {
   fill($('#nav'), PAGES.map(p => h('button', { 'aria-current': ui.page === p.id ? 'page' : null, onclick: () => go(p.id), title: p.t },
     h('span', { class: 'ic', 'aria-hidden': 'true' }, p.ic), h('span', { class: 'tx' }, p.t))),
-    h('hr'),
+    LATER.length ? h('hr') : null,
     LATER.map(([t, m]) => h('button', { disabled: true, title: t + ' is planned for milestone ' + m + ' and not built yet.' },
       h('span', { class: 'ic', 'aria-hidden': 'true' }, '·'), h('span', { class: 'tx' }, t, h('small', null, 'Not built yet · planned ' + m)))));
 }
@@ -143,7 +145,7 @@ function route() {
   focusHeading();
 }
 function render() {
-  ({ home: renderHome, studio: renderStudio, telemetry: renderTelemetry, detection: renderDetection, alerts: renderAlerts, cases: renderCases, coverage: renderCoverage, attack: renderAttack, academy: renderAcademy, reports: renderReports, workspace: renderWorkspace })[ui.page]();
+  ({ home: renderHome, studio: renderStudio, telemetry: renderTelemetry, detection: renderDetection, alerts: renderAlerts, cases: renderCases, coverage: renderCoverage, attack: renderAttack, academy: renderAcademy, reports: renderReports, lab: renderLab, workspace: renderWorkspace })[ui.page]();
 }
 
 // ---------- home ----------
@@ -551,14 +553,15 @@ function startRun(paused) {
   const plan = PL.generateRun(sc, id);
   const pinned = pinnedRules();
   const runner = new PL.Runner(plan, pinned);
-  const run = { id, scenarioId: sc.id, scenarioTitle: sc.title, scenarioRevision: sc.revision, scenarioEdited: !!sc.dirty, scenarioSnapshot: clone({ id: sc.id, title: sc.title, revision: sc.revision, seed: sc.seed, settings: sc.settings, nodes: sc.nodes, edges: sc.edges }),
+  const run = { id, kind: 'simulation', scenarioId: sc.id, scenarioTitle: sc.title, scenarioRevision: sc.revision, scenarioEdited: !!sc.dirty, scenarioSnapshot: clone({ id: sc.id, title: sc.title, revision: sc.revision, seed: sc.seed, settings: sc.settings, nodes: sc.nodes, edges: sc.edges }),
     seed: sc.seed, status: 'ready', virtualStart: new Date(PL.VIRTUAL_START).toISOString(), startedAt: nowISO(), totalMs: plan.totalMs, planned: plan.events.length,
     events: [], labels: {}, alerts: runner.alerts, pinned: runner.pinned, ruleStats: runner.ruleStats, now: 0 };
   ws.runs.unshift(run);
-  if (ws.runs.length > MAX_RUNS) {
+  if (ws.runs.filter(r => r.kind !== 'import').length > MAX_RUNS) {
     const keep = new Set(ws.cases.flatMap(c => c.alertRefs.map(x => x.runId)));
     let n = 0; const gone = [];
-    ws.runs = ws.runs.filter(r => { n++; if ((n <= MAX_RUNS || keep.has(r.id)) && n <= PL.LIMITS.maxRuns) return true; gone.push(r); return false; });
+    // Imported datasets are managed on the Lab and import page and are never pruned here.
+    ws.runs = ws.runs.filter(r => { if (r.kind === 'import') return true; n++; if ((n <= MAX_RUNS || keep.has(r.id)) && n <= PL.LIMITS.maxRuns - MAX_IMPORTS) return true; gone.push(r); return false; });
     if (gone.length) toast('Run history keeps ' + MAX_RUNS + ' runs plus any used by a case; removed ' + gone.length + ' oldest.', 'w');
   }
   live = { runner, run };
@@ -684,11 +687,18 @@ function lineageView(run, ev, onPick) {
       L.children.map(e => item(e, '', '└ child: '))),
     L.same.length ? h('p', { class: 'small mut', style: 'margin-top:6px' }, 'Same process also produced: ', L.same.map((e, i) => [i ? ', ' : '', h('a', { href: '#', onclick: x => { x.preventDefault(); onPick(e); } }, 'event ' + e.event_id + ' at ' + vtime(e.timestamp))])) : null);
 }
+const PROV_TEXT = { synthetic: 'simulation, not a real Windows event', replay: 'replayed synthetic fixture file, not a real Windows event', authorized_import: 'imported from a log file you exported and confirmed you may use' };
+function provBanner(run) {
+  if (!run || run.kind !== 'import') return h('div', { class: 'banner small', role: 'note' }, 'Simulation run: every event is synthetic.');
+  return run.source.provenance === 'replay'
+    ? h('div', { class: 'banner small', role: 'note' }, 'Replay of a bundled synthetic fixture (' + run.source.fileName + '). Not real telemetry.')
+    : h('div', { class: 'banner imp small', role: 'note' }, 'Imported log data from ' + run.source.fileName + '. You confirmed you may use it. Treat it as sensitive; it is stored only in this workspace.');
+}
 function eventDetail(run, ev, opts) {
   opts = opts || {};
   const node = run.scenarioSnapshot ? run.scenarioSnapshot.nodes.find(n => n.id === ev.node_id) : null;
   const kind = node ? PL.KINDS[node.kind] : null;
-  const expected = kind && kind.expected ? kind.expected : ev.event_id === 1 ? PL.KINDS.benign_activity.expected : ev.event_id === 11 ? PL.KINDS.file_activity.expected : ev.event_id === 13 ? PL.KINDS.registry_observation.expected : PL.KINDS.dns_activity.expected;
+  const expected = kind && kind.expected ? kind.expected : ev.event_id === 3 ? ['Image', 'DestinationHostname', 'DestinationIp', 'DestinationPort', 'User'] : ev.event_id === 1 ? PL.KINDS.benign_activity.expected : ev.event_id === 11 ? PL.KINDS.file_activity.expected : ev.event_id === 13 ? PL.KINDS.registry_observation.expected : PL.KINDS.dns_activity.expected;
   const keys = Array.from(new Set(['EventID', 'Host', ...expected, ...Object.keys(ev.fields), 'ProcessGuid', 'ParentProcessGuid']));
   const valOf = k => k === 'EventID' ? ev.event_id : k === 'Host' ? ev.host : k === 'ProcessGuid' ? ev.process_guid : k === 'ParentProcessGuid' ? ev.parent_guid : ev.fields[k];
   return h('div', null,
@@ -696,23 +706,23 @@ function eventDetail(run, ev, opts) {
     h('table', null, h('tbody', null, keys.map(k => { const v = valOf(k); return h('tr', null, h('td', { class: 'mono' }, k), h('td', { class: 'mono ' + (v === undefined ? 'unk' : '') }, v === undefined ? '? unknown (not in this record)' : String(v)), h('td', { class: 'mut' }, (PL.FIELDS[k] || {}).desc || '')); }))),
     ev.warnings.length ? h('p', { class: 'unk small', style: 'margin-top:6px' }, '⚠ ' + ev.warnings.join(' ')) : null,
     h('div', { class: 'sec' }, h('h3', null, 'Provenance'), h('dl', { class: 'kv' },
-      h('dt', null, 'Provenance'), h('dd', null, ev.provenance + ' (simulation, not a real Windows event)'),
+      h('dt', null, 'Provenance'), h('dd', null, ev.provenance + ' (' + PROV_TEXT[ev.provenance] + ')'),
       h('dt', null, 'Provider'), h('dd', null, ev.provider),
-      h('dt', null, 'Run'), h('dd', null, run.id + ' · seed ' + run.seed),
-      h('dt', null, 'Scenario card'), h('dd', null, node ? node.params.label + ' (' + kind.label + ')' : 'background benign traffic (no card)'),
+      h('dt', null, 'Run'), h('dd', null, run.id + (run.kind === 'import' ? ' · imported from ' + run.source.fileName + ' (' + run.source.format + ')' : ' · seed ' + run.seed)),
+      h('dt', null, 'Scenario card'), h('dd', null, node ? node.params.label + ' (' + kind.label + ')' : run.kind === 'import' ? 'none (imported record)' : 'background benign traffic (no card)'),
       h('dt', null, 'ATT&CK (card)'), h('dd', null, kind && kind.attack ? kind.attack + ' · pedagogical mapping' : 'none'),
       h('dt', null, 'Virtual time'), h('dd', null, ev.timestamp),
       h('dt', null, 'Ingested at'), h('dd', null, ev.ingested_at || 'unknown'),
       opts.labels ? [h('dt', null, 'Training label'), h('dd', null, (run.labels[ev.id] || 'none') + ' · hidden from rules')] : null)),
     h('div', { class: 'sec' }, h('h3', null, 'Process lineage'), lineageView(run, ev, opts.onPick || (() => {}))),
-    h('div', { class: 'sec' }, h('h3', null, 'Raw synthetic record'), h('pre', null, ev.raw)));
+    h('div', { class: 'sec' }, h('h3', null, run.kind === 'import' ? 'Stored record (mapped fields only)' : 'Raw synthetic record'), h('pre', null, ev.raw)));
 }
 function filteredEvents(run) {
   const t = ui.tel, q = t.q.trim().toLowerCase();
   let evs = run.events;
   if (t.frozen !== null && t.frozen.runId === run.id) evs = evs.slice(0, t.frozen.n);
   return evs.filter(e => (!t.eid || String(e.event_id) === t.eid) && (!t.host || e.host === t.host) && (!t.node || (t.node === '_bg' ? !e.node_id : e.node_id === t.node)) &&
-    (!q || Object.values(e.fields).some(v => String(v).toLowerCase().includes(q)) || e.process_guid.toLowerCase().includes(q)));
+    (!q || Object.values(e.fields).some(v => String(v).toLowerCase().includes(q)) || String(e.process_guid || '').toLowerCase().includes(q)));
 }
 function renderTelemetry() {
   const root = $('#p-telemetry'), run = telRun(), t = ui.tel;
@@ -728,14 +738,15 @@ function renderTelemetry() {
       h('h1', { style: 'margin:0 12px 0 0' }, 'Telemetry Explorer'),
       h('label', { for: 'trun' }, 'Run'), h('select', { id: 'trun', onchange: e => { t.runId = e.target.value; t.selEvent = null; t.frozen = null; renderTelemetry(); } }, runsList().map(r => opt(r.id, r.scenarioTitle.slice(0, 40) + ' · ' + new Date(r.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' · ' + r.status, r.id === run.id))),
       h('span', { class: 'tag' }, run.status + ' · ' + run.events.length + ' of ' + run.planned + ' events')),
+    provBanner(run),
     h('div', { class: 'row', style: 'margin-bottom:10px' },
       h('input', { id: 'tq', type: 'search', placeholder: 'Search field values', 'aria-label': 'Search field values', value: t.q, oninput: e => { t.q = e.target.value; renderTelemetry(); } }),
-      h('select', { id: 'teid', 'aria-label': 'Event type', onchange: e => { t.eid = e.target.value; renderTelemetry(); } }, opt('', 'All event types', !t.eid), opt('1', '1 · Process creation', t.eid === '1'), opt('11', '11 · File creation', t.eid === '11'), opt('13', '13 · Registry value set', t.eid === '13'), opt('22', '22 · DNS query', t.eid === '22')),
-      h('select', { id: 'thost', 'aria-label': 'Host', onchange: e => { t.host = e.target.value; renderTelemetry(); } }, opt('', 'All hosts', !t.host), PL.HOST_IDS.map(x => opt(x, x, t.host === x))),
+      h('select', { id: 'teid', 'aria-label': 'Event type', onchange: e => { t.eid = e.target.value; renderTelemetry(); } }, opt('', 'All event types', !t.eid), opt('1', '1 · Process creation', t.eid === '1'), opt('3', '3 · Network connection', t.eid === '3'), opt('11', '11 · File creation', t.eid === '11'), opt('13', '13 · Registry value set', t.eid === '13'), opt('22', '22 · DNS query', t.eid === '22')),
+      h('select', { id: 'thost', 'aria-label': 'Host', onchange: e => { t.host = e.target.value; renderTelemetry(); } }, opt('', 'All hosts', !t.host), (run.kind === 'import' ? [...new Set(run.events.map(e => e.host))].slice(0, 50) : PL.HOST_IDS).map(x => opt(x, x, t.host === x))),
       h('select', { id: 'tnode', 'aria-label': 'Scenario card', onchange: e => { t.node = e.target.value; renderTelemetry(); } }, opt('', 'All cards', !t.node), opt('_bg', 'Background traffic', t.node === '_bg'), nodes.map(n => opt(n.id, n.params.label, t.node === n.id))),
       h('button', { id: 'tfreeze', 'aria-pressed': String(!!(t.frozen && t.frozen.runId === run.id)), onclick: () => { t.frozen = t.frozen && t.frozen.runId === run.id ? null : { runId: run.id, n: run.events.length }; renderTelemetry(); } }, t.frozen && t.frozen.runId === run.id ? 'Resume view' : 'Pause view'),
       h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'tlabels', checked: t.labels, onchange: e => { t.labels = e.target.checked; if (t.labels) progress('showedLabels'); renderTelemetry(); } }), 'Show training labels'),
-      h('button', { onclick: () => exportJSON('purplelab-events-' + run.id + '.json', { schema: 'purplelab.events', schemaVersion: 1, provenance: 'synthetic', run: run.id, events: evs.map(e => ({ ...e })) }) }, 'Export view')),
+      h('button', { onclick: () => exportJSON('purplelab-events-' + run.id + '.json', { schema: 'purplelab.events', schemaVersion: 1, provenance: run.kind === 'import' ? run.source.provenance : 'synthetic', run: run.id, events: evs.map(e => ({ ...e })) }) }, 'Export view')),
     viewsRow(),
     hidden ? h('p', { class: 'unk small' }, 'View paused: ' + hidden + ' newer events are hidden. Press Resume view to show them.') : null,
     h('div', { class: 'split' },
@@ -745,8 +756,8 @@ function renderTelemetry() {
           const node = run.scenarioSnapshot && run.scenarioSnapshot.nodes.find(n => n.id === e.node_id);
           return h('tr', { tabindex: '0', class: e.id === t.selEvent ? 'sel' : '', 'data-eid': e.id, onclick: () => pickEvent(e), onkeydown: k => rowKey(k, e, shown, pickEvent) },
             h('td', { class: 'mono' }, e.seq), h('td', { class: 'mono' }, vtime(e.timestamp)), h('td', { class: 'mono' }, e.host), h('td', { class: 'mono' }, e.event_id),
-            h('td', { class: 'mono' }, e.fields.TargetFilename || e.fields.QueryName || e.fields.TargetObject || e.fields.Image || '? unknown', e.warnings.length ? h('span', { class: 'unk' }, ' ⚠ missing field') : null),
-            h('td', null, node ? node.params.label : h('span', { class: 'mut' }, 'background')),
+            h('td', { class: 'mono' }, e.fields.TargetFilename || e.fields.QueryName || e.fields.TargetObject || e.fields.DestinationHostname || e.fields.Image || '? unknown', e.warnings.length ? h('span', { class: 'unk' }, ' ⚠ missing field') : null),
+            h('td', null, node ? node.params.label : h('span', { class: 'mut' }, run.kind === 'import' ? 'imported' : 'background')),
             t.labels ? h('td', { class: run.labels[e.id] === 'suspicious' ? 'err' : 'ok' }, run.labels[e.id] || '') : null);
         }))),
         !evs.length ? h('p', { class: 'mut', style: 'padding:10px' }, run.events.length ? 'No events match these filters.' : 'No events yet. Press Run or Step in Scenario Studio.') : null,
@@ -771,7 +782,7 @@ function editDraft(fn, rerender) {
 }
 function datasets() {
   return FIX.map(f => ({ id: f.id, title: f.title + ' · seed ' + f.seed + ' · ' + f.events.length + ' events', events: f.events, labels: f.labels }))
-    .concat(ws.runs.filter(r => r.events.length).map(r => ({ id: r.id, title: 'Run: ' + r.scenarioTitle.slice(0, 30) + ' · ' + r.events.length + ' events', events: r.events, labels: r.labels })));
+    .concat(ws.runs.filter(r => r.events.length).map(r => ({ id: r.id, title: (r.kind === 'import' ? (r.source.provenance === 'replay' ? 'Replay: ' : 'Imported: ') + r.source.fileName.slice(0, 30) : 'Run: ' + r.scenarioTitle.slice(0, 30)) + ' · ' + r.events.length + ' events', events: r.events, labels: r.labels })));
 }
 function testRule(rule, ds) {
   const rows = ds.events.map(e => { const o = PL.evaluateRule(rule, e); return { id: e.id, e, r: o.r, outOfScope: o.outOfScope, trace: o.trace }; });
@@ -797,7 +808,7 @@ function renderDetection() {
         h('div', { class: 'fld' }, h('label', { for: 'rdesc' }, 'Description'), h('textarea', { id: 'rdesc', rows: '2', maxlength: '500', oninput: e => editDraft(x => { x.description = e.target.value; }) }, dr.description)),
         h('div', { class: 'row' },
           h('div', { class: 'fld' }, h('label', { for: 'rsev' }, 'Severity'), h('select', { id: 'rsev', onchange: e => editDraft(x => { x.severity = e.target.value; }) }, PL.SEVERITIES.map(s => opt(s, s, s === dr.severity)))),
-          h('fieldset', { class: 'fld', style: 'border:0;padding:0;margin:0 0 8px' }, h('legend', { class: 'small mut' }, 'Event scope'), h('div', { class: 'row' }, [[1, 'Process (1)'], [11, 'File (11)'], [13, 'Registry (13)'], [22, 'DNS (22)']].map(([id, t]) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: dr.eventIds.includes(id), onchange: e => editDraft(x => { x.eventIds = e.target.checked ? [...new Set([...x.eventIds, id])].sort((a, b) => a - b) : x.eventIds.filter(y => y !== id); }) }), t))))),
+          h('fieldset', { class: 'fld', style: 'border:0;padding:0;margin:0 0 8px' }, h('legend', { class: 'small mut' }, 'Event scope'), h('div', { class: 'row' }, [[1, 'Process (1)'], [3, 'Network (3)'], [11, 'File (11)'], [13, 'Registry (13)'], [22, 'DNS (22)']].map(([id, t]) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: dr.eventIds.includes(id), onchange: e => editDraft(x => { x.eventIds = e.target.checked ? [...new Set([...x.eventIds, id])].sort((a, b) => a - b) : x.eventIds.filter(y => y !== id); }) }), t))))),
         h('fieldset', { class: 'fld', style: 'border:0;padding:0;margin:0 0 8px' }, h('legend', { class: 'small mut' }, 'ATT&CK tags'), h('div', { class: 'row' }, PL.ATTACK.techniques.map(t => h('label', { class: 'chk', title: t.name }, h('input', { type: 'checkbox', checked: dr.attack.includes(t.id), onchange: e => editDraft(x => { x.attack = e.target.checked ? [...new Set([...x.attack, t.id])] : x.attack.filter(y => y !== t.id); }) }), t.id)))),
         h('h3', { class: 'sec' }, 'Logic'),
         h('p', { class: 'small mut' }, 'A missing field makes a condition unknown, not false. AND is false if any part is false, otherwise unknown if any part is unknown. OR is true if any part is true, otherwise unknown if any part is unknown. NOT keeps unknown as unknown. "exists" is always true or false.'),
@@ -977,7 +988,7 @@ function renderAlerts() {
         const ev = run.events.find(e => e.id === a.event_ids[0]);
         return h('button', { 'aria-pressed': String(a.id === u.sel), onclick: () => { u.sel = a.id; renderAlerts(); const p = $('#alertpane'); if (p) p.focus(); } },
           h('div', null, h('span', { class: 'sev-' + a.severity }, '▲ ' + a.severity), ' · ' + a.rule_title + ' v' + a.rule_version),
-          h('div', { class: 'small mut mono' }, (ev ? ev.host + ' · ' + vtime(ev.timestamp) + ' · ' + shortName(ev) : '') + ' · ' + a.disposition));
+          h('div', { class: 'small mut mono' }, (ev ? ev.host + ' · ' + vtime(ev.timestamp) + ' · ' + shortName(ev) : '') + ' · ' + a.disposition + (run.kind === 'import' ? ' · ' + (run.source.provenance === 'replay' ? 'replay' : 'imported') : '')));
       }) : h('p', { class: 'mut', style: 'padding:6px' }, ws.runs.length ? 'No alerts match. Alerts appear when an enabled rule with a saved version matches an event during a run.' : 'No runs yet. Run a scenario in Scenario Studio first.')),
       h('div', { class: 'pane', id: 'alertpane', tabindex: '-1' }, selected ? alertDetail(selected.a, selected.run) : h('p', { class: 'mut' }, 'Select an alert to see why it fired, the exact event, the pinned rule version and the evidence around it.'))));
   if (keepFocus) { const k = document.getElementById(keepFocus); if (k) k.focus(); }
@@ -995,6 +1006,7 @@ function alertDetail(a, run) {
     h('h2', null, a.rule_title + ' v' + a.rule_version),
     h('p', { class: 'small' }, h('span', { class: 'sev-' + a.severity }, '▲ ' + a.severity), ' · ' + (ev ? ev.host + ' · ' + ev.timestamp : '') + ' · run ' + run.id),
     h('p', { class: 'unk small' }, 'A rule match is not proof of malicious intent. Decide the disposition from the evidence, and record benign explanations too.'),
+    run.kind === 'import' ? provBanner(run) : null,
     h('div', { class: 'row sec' },
       h('div', { class: 'fld' }, h('label', { for: 'adsel' }, 'Disposition'), h('select', { id: 'adsel', onchange: e => { a.disposition = e.target.value; save(); toast('Disposition set to "' + a.disposition + '".'); renderAlerts(); } }, PL.DISPOSITIONS.map(x => opt(x, x, a.disposition === x)))),
       ev ? h('button', { onclick: () => openEv(ev) }, 'Open event in Telemetry Explorer') : null),
@@ -1374,6 +1386,134 @@ async function exportText(name, text) {
   catch (e) { const ta = $('#exportText'); if (ta) { ta.value = text; ta.select(); } toast('Clipboard blocked. The JSON is in the export box in Settings: select all and copy.', 'w'); }
 }
 let pendingImport = null;
+// ---------- lab and import (M7) ----------
+const IMP = window.PLImport;
+ui.lab = { pending: null, red: Object.assign({}, IMP.DEFAULT_REDACTION, { termsText: '' }), scope: { authorized: false, exportFile: false, reviewed: false, note: '' }, name: '', busy: false, error: null };
+function labStage(text, meta) {
+  const L = ui.lab;
+  L.error = null; L.pending = null;
+  const r = IMP.importText(text, { fileName: meta.fileName });
+  if (!r.ok) { L.error = r.errors; renderLab(); return; }
+  L.pending = Object.assign({ records: r.records, stats: r.stats, warnings: r.warnings, format: r.format }, meta);
+  L.scope = { authorized: false, exportFile: false, reviewed: false, note: '' };
+  L.name = (meta.provenance === 'replay' ? 'Replay: ' : 'Import: ') + meta.fileName.slice(0, 60);
+  renderLab();
+  const t = $('#labsum'); if (t) t.focus();
+}
+function labRedOpts() { const R = ui.lab.red; return { dropCommandLine: R.dropCommandLine, maskUsers: R.maskUsers, maskHosts: R.maskHosts, terms: R.termsText.split(',').map(x => x.trim()).filter(Boolean) }; }
+function labCanCommit() { const L = ui.lab; return !!L.pending && (L.pending.provenance === 'replay' || (L.scope.authorized && L.scope.exportFile && L.scope.reviewed)); }
+function labCommit() {
+  const L = ui.lab, P = L.pending;
+  if (!labCanCommit()) { toast('Confirm the scope first.', 'w'); return; }
+  const imports = ws.runs.filter(r => r.kind === 'import');
+  if (imports.length >= MAX_IMPORTS) { toast('You can keep ' + MAX_IMPORTS + ' imported datasets. Delete one below first.', 'w'); return; }
+  const red = IMP.redact(P.records, labRedOpts());
+  let run;
+  try {
+    run = IMP.buildRun(red.records, { runId: uid('imp'), provenance: P.provenance, fileName: P.fileName, format: P.format, title: L.name.trim() || P.fileName, redaction: red.summary,
+      stats: { total: P.stats.total, kept: P.stats.kept, duplicates: P.stats.duplicates, unsupported: P.stats.unsupported, malformed: P.stats.malformed, truncated: P.stats.truncated, labeled: P.stats.labeled },
+      scope: P.provenance === 'authorized_import' ? L.scope : null, fixtureId: P.fixtureId || null, now: nowISO() }, pinnedRules());
+  } catch (e) { toast(e.message, 'e'); return; }
+  // Atomic commit: the run is added, saved and kept only if the save works; otherwise it is removed again.
+  ws.runs.push(run);
+  const errs = PL.validateWorkspace(ws);
+  if (errs.length) { ws.runs.pop(); toast('Import refused: ' + errs[0], 'e'); return; }
+  save(true);
+  if (!store.ok && !window.PLDesktop) { ws.runs.pop(); save(true); toast('Import not saved: ' + store.msg + ' Nothing was added.', 'e'); return; }
+  L.pending = null;
+  toast('Imported ' + run.events.length + ' events as "' + run.scenarioTitle + '" with ' + run.alerts.length + ' alerts from your enabled rules.');
+  renderLab();
+}
+async function labDelete(run) {
+  const used = ws.cases.filter(c => c.alertRefs.some(x => x.runId === run.id));
+  if (used.length) { toast('Case "' + used[0].title + '" uses alerts from this dataset. Remove them from the case first.', 'w'); return; }
+  if (!(await confirmBox('Delete imported dataset?', '"' + run.scenarioTitle + '" and its ' + run.alerts.length + ' alerts are removed from this workspace. The original file on your computer is not touched.', 'Delete', true))) return;
+  ws.runs = ws.runs.filter(r => r.id !== run.id);
+  if (ui.tel.runId === run.id) ui.tel.runId = null;
+  save(true); toast('Dataset deleted.'); renderLab();
+}
+function labPreviewTable(P) {
+  const rows = IMP.preview(P.records, labRedOpts(), 3);
+  return h('div', { class: 'tbl' }, h('table', { class: 'stack', 'aria-label': 'Redaction preview' },
+    h('thead', null, h('tr', null, ['Record', 'Field', 'In the file', 'Will be stored'].map(x => h('th', null, x)))),
+    h('tbody', null, rows.flatMap((r, i) => {
+      const keys = [...new Set(['Host', ...Object.keys(r.before.fields)])];
+      return keys.map((k, j) => {
+        const b = k === 'Host' ? r.before.host : r.before.fields[k], a = k === 'Host' ? r.after.host : r.after.fields[k];
+        const changed = String(b) !== String(a);
+        return h('tr', { class: changed ? 'chg' : '' }, h('td', { class: 'mono' }, j ? '' : String(i + 1) + ' · ID ' + r.before.eventId), h('td', { class: 'mono' }, k),
+          h('td', { class: 'mono' }, b === undefined ? '' : String(b)), h('td', { class: 'mono' + (a === undefined ? ' unk' : '') }, a === undefined ? 'removed' : String(a) + (changed ? '  (masked)' : '')));
+      });
+    }))));
+}
+function renderLab() {
+  const root = $('#p-lab'), L = ui.lab, P = L.pending;
+  const imports = ws.runs.filter(r => r.kind === 'import');
+  const fixtures = IMP.FIXTURES || [];
+  fill(root, h('h1', null, 'Lab and import'),
+    h('div', { class: 'banner' }, 'Mode: simulation plus read-only replay and import. PURPLELAB has no live collector, no agent and no virtual machines. It only reads files that you choose, and it never sends them anywhere.'),
+    h('div', { class: 'split' },
+      h('div', { class: 'col' },
+        h('div', { class: 'pane' }, h('h2', null, 'Fictional lab topology'),
+          h('p', { class: 'small mut' }, 'The simulator writes events for these three fictional hosts. They do not exist on any network.'),
+          h('div', { class: 'topo', role: 'list', 'aria-label': 'Fictional hosts' }, PL.HOSTS.map(x => h('div', { class: 'host', role: 'listitem' }, h('b', { class: 'mono' }, x.id), h('span', { class: 'small mut' }, x.role)))),
+          h('p', { class: 'small mut' }, 'Managing real lab machines (start, snapshot, reset) is deliberately not part of this build. It would need its own authorization flow and is outside the safe scope.')),
+        h('div', { class: 'pane' }, h('h2', null, 'Bundled fixtures (replay)'),
+          h('p', { class: 'small mut' }, 'The same 22 synthetic records in three export formats. They include a duplicate, two unsupported event types, a fake license key in a command line and a fictional user name, so you can see each safety step work.'),
+          fixtures.length ? h('div', { class: 'col' }, fixtures.map(f => h('div', { class: 'row' }, h('span', { class: 'mono small', style: 'min-width:190px' }, f.name), h('span', { class: 'small mut' }, f.desc),
+            h('button', { class: 'sm', 'data-fx': f.id, onclick: () => labStage(f.text, { fileName: f.name, provenance: 'replay', fixtureId: f.id }) }, 'Preview replay')))) : h('p', { class: 'unk small' }, 'Fixtures are only bundled in the built page.')),
+        h('div', { class: 'pane' }, h('h2', null, 'Import your own exported log'),
+          h('p', { class: 'small mut' }, 'Choose a Sysmon export: JSON or NDJSON (for example from Winlogbeat), CSV with a header row, or XML from Event Viewer or wevtutil. Up to ' + (IMP.LIMITS.maxBytes / 1048576) + ' MB and ' + IMP.LIMITS.maxRecords.toLocaleString() + ' records. Binary .evtx is not read. XML with a DOCTYPE, entity declarations or processing instructions is refused. Only use data you own or are allowed to use.'),
+          h('input', { type: 'file', id: 'labFile', accept: '.json,.ndjson,.jsonl,.csv,.xml,application/json,text/csv,text/xml', 'aria-label': 'Log export file', onchange: async e => {
+            const f = e.target.files[0]; if (!f) return;
+            if (f.size > IMP.LIMITS.maxBytes) { L.pending = null; L.error = ['File is ' + (f.size / 1048576).toFixed(1) + ' MB. The import limit is ' + (IMP.LIMITS.maxBytes / 1048576) + ' MB.']; renderLab(); return; }
+            labStage(await f.text(), { fileName: f.name.slice(0, 200), provenance: 'authorized_import' }); } }),
+          L.error ? h('div', { class: 'valbox err', role: 'alert', style: 'margin-top:8px' }, 'Import refused. Nothing was changed.', h('ul', null, L.error.map(x => h('li', null, x)))) : null),
+        h('div', { class: 'pane' }, h('h2', null, 'Imported datasets (' + imports.length + ' of ' + MAX_IMPORTS + ')'),
+          imports.length ? h('div', { class: 'tbl' }, h('table', { class: 'stack' }, h('thead', null, h('tr', null, ['Dataset', 'Provenance', 'Events', 'Alerts', 'Imported', ''].map(x => h('th', null, x)))),
+            h('tbody', null, imports.map(r => h('tr', null, h('td', null, r.scenarioTitle), h('td', { class: 'mono small' }, r.source.provenance), h('td', { class: 'mono' }, r.events.length), h('td', { class: 'mono' }, r.alerts.length),
+              h('td', { class: 'small' }, new Date(r.source.importedAt).toLocaleString()),
+              h('td', null, h('div', { class: 'row' }, h('button', { class: 'sm', onclick: () => { ui.tel.runId = r.id; ui.tel.selEvent = null; ui.tel.frozen = null; ui.tel.host = ''; ui.tel.node = ''; go('telemetry'); } }, 'Open'),
+                h('button', { class: 'sm warn', 'aria-label': 'Delete ' + r.scenarioTitle, onclick: () => labDelete(r) }, 'Delete')))))))) : h('p', { class: 'small mut' }, 'None yet. Imported data is evaluated by your enabled rules once, at import, and appears in Telemetry, Alerts, Detection Studio datasets and Reports with its provenance.'))),
+      h('div', { class: 'col' }, P ? h('div', { class: 'pane' },
+        h('h2', { id: 'labsum', tabindex: '-1' }, (P.provenance === 'replay' ? 'Replay preview: ' : 'Import preview: ') + P.fileName),
+        h('dl', { class: 'kv' },
+          h('dt', null, 'Format'), h('dd', null, P.format.toUpperCase()),
+          h('dt', null, 'Records read'), h('dd', null, String(P.stats.total)),
+          h('dt', null, 'Supported events kept'), h('dd', null, String(P.stats.kept) + ' (event types ' + IMP.SUPPORTED_IDS.join(', ') + ')'),
+          h('dt', null, 'Duplicates skipped'), h('dd', null, String(P.stats.duplicates)),
+          h('dt', null, 'Unsupported skipped'), h('dd', null, Object.keys(P.stats.unsupported).length ? Object.entries(P.stats.unsupported).map(([k, v]) => 'event ' + k + ' × ' + v).join(', ') : 'none'),
+          h('dt', null, 'Training labels'), h('dd', null, P.stats.labeled ? P.stats.labeled + ' records labeled (kept out of the event data)' : 'none: metrics will show N/A'),
+          h('dt', null, 'Provenance'), h('dd', null, P.provenance + ' (' + PROV_TEXT[P.provenance] + ')')),
+        P.warnings.length ? h('ul', { class: 'small unk' }, P.warnings.map(w => h('li', null, w))) : null,
+        h('h3', null, 'Redaction'),
+        h('div', { class: 'col' },
+          h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'redCmd', checked: L.red.dropCommandLine, onchange: e => { L.red.dropCommandLine = e.target.checked; renderLab(); } }), 'Remove command lines (recommended: they often hold secrets)'),
+          h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'redUsers', checked: L.red.maskUsers, onchange: e => { L.red.maskUsers = e.target.checked; renderLab(); } }), 'Mask user names everywhere, including in paths'),
+          h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'redHosts', checked: L.red.maskHosts, onchange: e => { L.red.maskHosts = e.target.checked; renderLab(); } }), 'Mask host names'),
+          h('div', { class: 'fld' }, h('label', { for: 'redTerms' }, 'Also replace these terms (comma separated, 3 or more characters each)'),
+            h('input', { id: 'redTerms', value: L.red.termsText, maxlength: '400', onchange: e => { L.red.termsText = e.target.value; renderLab(); } }))),
+        h('h3', null, 'Preview of the first records'),
+        labPreviewTable(P),
+        P.provenance === 'authorized_import' ? h('fieldset', { class: 'scope' }, h('legend', null, 'Scope confirmation (required)'),
+          h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'scAuth', checked: L.scope.authorized, onchange: e => { L.scope.authorized = e.target.checked; renderLab(); } }), 'I own this data or I am authorized to use it for training.'),
+          h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'scFile', checked: L.scope.exportFile, onchange: e => { L.scope.exportFile = e.target.checked; renderLab(); } }), 'It is an exported file from a lab system, not a live connection to production.'),
+          h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'scRev', checked: L.scope.reviewed, onchange: e => { L.scope.reviewed = e.target.checked; renderLab(); } }), 'I reviewed the redaction preview above and the stored values are acceptable.'),
+          h('div', { class: 'fld' }, h('label', { for: 'scNote' }, 'Scope note (optional, stored with the dataset)'), h('input', { id: 'scNote', maxlength: '300', value: L.scope.note, oninput: e => { L.scope.note = e.target.value; } }))) :
+          h('p', { class: 'small mut' }, 'Bundled fixtures are synthetic, so no scope confirmation is needed. They are stored with the provenance "replay", never "synthetic".'),
+        h('div', { class: 'fld' }, h('label', { for: 'labName' }, 'Dataset name'), h('input', { id: 'labName', maxlength: '80', value: L.name, oninput: e => { L.name = e.target.value; } })),
+        h('div', { class: 'row' }, h('button', { class: 'pri', id: 'labCommit', disabled: !labCanCommit(), onclick: labCommit }, P.provenance === 'replay' ? 'Replay into workspace' : 'Import into workspace'),
+          h('button', { onclick: () => { L.pending = null; renderLab(); } }, 'Cancel')),
+        !labCanCommit() ? h('p', { class: 'small unk' }, 'Tick all three scope confirmations to continue.') : null)
+        : h('div', { class: 'pane' }, h('h2', null, 'How import works'),
+          h('ol', { class: 'small' },
+            h('li', null, 'Choose a fixture or an exported file. Nothing is read until you choose it, and nothing is fetched from anywhere.'),
+            h('li', null, 'The file is checked against size, record, column and nesting limits, then parsed as plain text.'),
+            h('li', null, 'Only fields PURPLELAB understands are kept. Unsupported event types and duplicates are skipped and counted.'),
+            h('li', null, 'You choose the redaction and see a before-and-after preview.'),
+            h('li', null, 'For your own data, you confirm the scope. Then the dataset is added in one step, or not at all.'),
+            h('li', null, 'Your enabled rules are evaluated on it once. Imported events keep their provenance everywhere, including reports.'))))));
+}
 function renderWorkspace() {
   const root = $('#p-workspace');
   const size = (() => { try { return JSON.stringify(ws).length; } catch (e) { return 0; } })();

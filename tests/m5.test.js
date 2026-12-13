@@ -14,7 +14,7 @@ function ws0() {
   runner.play(); runner.advance(plan.totalMs);
   return { schema: PL.SCHEMA, schemaVersion: PL.SCHEMA_VERSION, scenarios: [sc],
     rules: [{ id: 'rule-starter', enabled: true, draft: clone(rule), versions: [{ version: 1, savedAt: 'x', rule }] }],
-    runs: [{ id: 'run-1', scenarioId: sc.id, scenarioTitle: sc.title, scenarioRevision: 1, scenarioSnapshot: sc, seed: sc.seed, status: 'done', planned: plan.events.length, events: plan.events, labels: plan.labels, alerts: runner.alerts, pinned: runner.pinned, ruleStats: runner.ruleStats }],
+    runs: [{ id: 'run-1', kind: 'simulation', scenarioId: sc.id, scenarioTitle: sc.title, scenarioRevision: 1, scenarioSnapshot: sc, seed: sc.seed, status: 'done', planned: plan.events.length, events: plan.events, labels: plan.labels, alerts: runner.alerts, pinned: runner.pinned, ruleStats: runner.ruleStats }],
     cases: [], evaluations: [], academy: { lessons: {} }, settings: {}, progress: {} };
 }
 
@@ -47,17 +47,18 @@ test('registry model emits inert event 13 records with benign and modeled writes
   assert.ok(s.yaml.includes("TargetObject|contains: '\\ExampleLab\\\\'"), 'trailing backslash escaped for Sigma: ' + s.yaml);
 });
 
-test('academy: 11 lessons with tasks, hints, 3-question quizzes, valid answers; module 11 locked with a reason', () => {
-  assert.equal(A.LESSONS.length, 11);
-  assert.equal(new Set(A.LESSONS.map(l => l.id)).size, 11);
+test('academy: 12 lessons with tasks, hints, quizzes of 3 or more, valid answers; nothing locked after M7', () => {
+  assert.equal(A.LESSONS.length, 12);
+  assert.equal(new Set(A.LESSONS.map(l => l.id)).size, 12);
+  assert.deepEqual(A.LESSONS.map(l => l.n), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
   for (const l of A.LESSONS) {
     assert.ok(l.concept.length >= 3 && l.tasks.length >= 2 && l.hints.length >= 2 && l.diagram.length >= 3, l.id);
-    assert.equal(l.quiz.length, 3, l.id);
+    assert.ok(l.quiz.length >= 3, l.id);
     for (const q of l.quiz) assert.ok(Number.isInteger(q.answer) && q.answer >= 0 && q.answer < q.options.length && q.why, l.id + ': ' + q.q);
     for (const t of l.tasks) assert.ok(t.manual || typeof t.check === 'function', l.id + '/' + t.id);
     assert.ok(/^[a-z0-9-]{1,40}$/.test(l.id));
   }
-  assert.match(A.LOCKED[0].why, /M7/);
+  assert.equal(A.LOCKED.length, 0);
 });
 
 test('academy: tasks are checked from workspace state, not clicks; lesson needs tasks and a passing quiz', () => {

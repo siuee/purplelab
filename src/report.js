@@ -11,6 +11,13 @@
     'Inconclusive results (missing data) are reported separately and were not counted as negatives.',
     'Metrics are computed on small labeled teaching fixtures and are not production effectiveness.',
   ];
+  const WATERMARK_REPLAY = 'TRAINING DATA. Synthetic simulator output and replayed synthetic fixture files. Not real telemetry and not evidence about any real system.';
+  const WATERMARK_IMPORT = 'CONTAINS IMPORTED LOG DATA from an authorized import. Treat this report as sensitive. Results are a training exercise, not a security assessment of any system.';
+  const IMPORT_LIMITATIONS = [
+    'Imported records keep only the fields PURPLELAB understands. Other fields, and unsupported event types, were dropped at import and are not shown.',
+    'Imported data has no ground truth unless the file carried labels. An alert on imported data is a lead to investigate, not a finding.',
+    'Coverage states are computed from simulated runs only. Imported runs do not change technique coverage.',
+  ];
   const esc = s => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const pct = (a, b) => b ? (a / b * 100).toFixed(1).replace(/\.0$/, '') + '% (' + a + '/' + b + ')' : 'N/A (0/0)';
 
@@ -24,7 +31,7 @@
   }
 
   function buildReport(ws, opts) {
-    opts = Object.assign({ scope: 'workspace', caseId: null, runId: null, redact: { users: true, hosts: false }, includeRaw: true, title: '' }, opts || {});
+    opts = Object.assign({ scope: 'workspace', caseId: null, runId: null, redact: { users: true, hosts: false, commandLine: true }, includeRaw: true, title: '' }, opts || {});
     let runs = ws.runs.slice(), alerts = [], kase = null, scopeText;
     if (opts.scope === 'case') {
       kase = (ws.cases || []).find(c => c.id === opts.caseId);
@@ -43,6 +50,11 @@
       scopeText = 'Whole workspace (' + runs.length + ' runs)';
     }
     const allEvents = runs.flatMap(r => r.events);
+    const provs = [...new Set(allEvents.map(e => e.provenance))].sort();
+    const hasImport = provs.includes('authorized_import'), hasReplay = provs.includes('replay');
+    const watermark = hasImport ? WATERMARK_IMPORT : hasReplay ? WATERMARK_REPLAY : WATERMARK;
+    const dropCmd = (opts.redact || {}).commandLine !== false;
+    const stripCmd = raw => { if (!dropCmd || !/CommandLine/.test(raw)) return raw; try { const o = JSON.parse(raw); delete o.CommandLine; return JSON.stringify(o, null, 2); } catch (e) { return '(raw record hidden: it holds a command line and could not be cleaned)'; } };
     const red = makeRedactor(allEvents, opts.redact || {});
     const R = red.text;
     const ruleKeys = new Map();
@@ -53,12 +65,12 @@
     const sourceIds = new Set(alerts.flatMap(x => x.a.event_ids.map(id => x.r.id + '|' + id)));
     const sources = [];
     runs.forEach(r => r.events.forEach(e => { if (sourceIds.has(r.id + '|' + e.id)) sources.push({ run: r.id, id: e.id, timestamp: e.timestamp, host: R(e.host), event_id: e.event_id, provenance: e.provenance, warnings: e.warnings,
-      fields: Object.fromEntries(Object.entries(e.fields).map(([k, v]) => [k, R(v)])), process_guid: e.process_guid, parent_guid: e.parent_guid, raw: opts.includeRaw ? R(e.raw) : undefined }); }));
+      fields: Object.fromEntries(Object.entries(e.fields).filter(([k]) => !(dropCmd && k === 'CommandLine')).map(([k, v]) => [k, R(v)])), process_guid: e.process_guid, parent_guid: e.parent_guid, raw: opts.includeRaw ? R(stripCmd(e.raw)) : undefined }); }));
     const data = {
-      schema: 'purplelab.report', schemaVersion: 1, watermark: WATERMARK, generatedAt: new Date().toISOString(), title: opts.title || ('PURPLELAB report: ' + scopeText),
-      scope: { kind: opts.scope, description: scopeText }, redaction: { users: !!(opts.redact || {}).users, hosts: !!(opts.redact || {}).hosts, valuesReplaced: red.count }, provenance: 'synthetic',
+      schema: 'purplelab.report', schemaVersion: 1, watermark, generatedAt: new Date().toISOString(), title: opts.title || ('PURPLELAB report: ' + scopeText),
+      scope: { kind: opts.scope, description: scopeText }, redaction: { users: !!(opts.redact || {}).users, hosts: !!(opts.redact || {}).hosts, valuesReplaced: red.count, commandLinesDropped: dropCmd }, provenance: provs.length ? provs : ['synthetic'],
       case: kase ? { title: kase.title, status: kase.status, hypothesis: R(kase.hypothesis), alternatives: R(kase.alternatives), recommendation: R(kase.recommendation), notes: R(kase.notes) } : null,
-      runs: runs.map(r => ({ id: r.id, scenario: r.scenarioTitle, scenarioRevision: r.scenarioRevision, scenarioEdited: !!r.scenarioEdited, seed: r.seed, status: r.status, events: r.events.length, planned: r.planned,
+      runs: runs.map(r => ({ id: r.id, kind: r.kind || 'simulation', scenario: r.scenarioTitle, source: r.source ? { file: R(r.source.fileName), format: r.source.format, provenance: r.source.provenance, importedAt: r.source.importedAt } : null, scenarioRevision: r.scenarioRevision, scenarioEdited: !!r.scenarioEdited, seed: r.seed, status: r.status, events: r.events.length, planned: r.planned,
         dropoutPercent: r.scenarioSnapshot ? r.scenarioSnapshot.settings.dropout || 0 : null, background: r.scenarioSnapshot ? r.scenarioSnapshot.settings.background || 0 : null,
         rulesPinned: r.pinned.map(p => p.rule.title + ' v' + p.version), ruleResults: r.ruleStats || {} })),
       rules: [...ruleKeys.values()].map(p => ({ id: p.ruleId, version: p.version, title: p.rule.title, severity: p.rule.severity, attack: p.rule.attack, eventScope: p.rule.eventIds, logic: PL.describeLogic(p.rule.root), falsePositiveNotes: p.rule.fpNotes })),
@@ -67,7 +79,7 @@
       alerts: alerts.map(({ a, r }) => { const e = r.events.find(x => x.id === a.event_ids[0]); return { id: a.id, run: r.id, rule: a.rule_title + ' v' + a.rule_version, severity: a.severity, disposition: a.disposition, notes: R(a.notes), eventIds: a.event_ids,
         host: e ? R(e.host) : null, timestamp: e ? e.timestamp : null, why: a.trace.filter(t => t.kind === 'cond').map(t => (t.negate ? 'NOT ' : '') + t.field + ' ' + PL.OPERATORS[t.op] + (t.op === 'exists' ? '' : ' "' + t.value + '"') + ' → ' + ({ T: 'true', F: 'false', U: 'unknown' })[t.r] + ' (actual: ' + (t.actual === null ? 'missing' : R(t.actual)) + ')') }; }),
       coverage: Object.values(cov).map(c => ({ technique: c.id, state: c.status, modeledEvents: c.events, alerted: c.detected, missed: c.missed, inconclusive: c.inconclusive, notEvaluated: c.unevaluated, recordedTests: c.evaluations.length })),
-      sources, limitations: LIMITATIONS,
+      sources, limitations: (hasImport || hasReplay ? ['Simulated runs are synthetic and were generated by a seeded simulator from fictional scenario cards. Nothing was executed.'].concat(LIMITATIONS.slice(1), IMPORT_LIMITATIONS) : LIMITATIONS),
     };
     return { data, json: JSON.stringify(data, null, 2), html: renderHtml(data) };
   }
@@ -97,7 +109,7 @@
       '<h2>Recorded rule tests</h2>', table(['Rule', 'Dataset', 'TP', 'FP', 'FN', 'TN', 'Inconclusive', 'Labeled', 'Precision', 'Recall'], d.evaluations.map(e => [e.rule, e.dataset, e.tp, e.fp, e.fn, e.tn, e.inconclusive, e.labeled, e.precision, e.recall])),
       '<p class="mut">N/A means the denominator is zero. Inconclusive results are kept out of precision and recall.</p>',
       '<h2>Coverage evidence in scope</h2>', table(['Technique', 'State', 'Modeled events', 'Alerted', 'Missed', 'Inconclusive', 'Not evaluated', 'Recorded tests'], d.coverage.map(c => [c.technique, c.state, c.modeledEvents, c.alerted, c.missed, c.inconclusive, c.notEvaluated, c.recordedTests])),
-      '<h2>Runs</h2>', table(['Run', 'Scenario', 'Revision', 'Seed', 'Status', 'Events', 'Dropout %', 'Rules pinned'], d.runs.map(r => [r.id, r.scenario, r.scenarioRevision + (r.scenarioEdited ? ' + unsaved edits' : ''), r.seed, r.status, r.events + ' of ' + r.planned, r.dropoutPercent, r.rulesPinned.join(', ')])),
+      '<h2>Runs</h2>', table(['Run', 'Scenario', 'Revision', 'Seed', 'Status', 'Events', 'Dropout %', 'Rules pinned'], d.runs.map(r => [r.id, r.kind === 'import' ? r.scenario + ' (' + (r.source ? r.source.provenance.replace('_', ' ') + ', ' + r.source.format : 'import') + ')' : r.scenario, r.kind === 'import' ? 'n/a' : r.scenarioRevision + (r.scenarioEdited ? ' + unsaved edits' : ''), r.kind === 'import' ? 'n/a' : r.seed, r.status, r.events + ' of ' + r.planned, r.dropoutPercent, r.rulesPinned.join(', ')])),
       '<h2>Source records (' + d.sources.length + ')</h2>', d.sources.map(s => '<h3 class="mono">' + esc(s.id) + '</h3><p class="mut">' + esc(s.timestamp) + ' · ' + esc(s.host) + ' · event ' + esc(s.event_id) + ' · provenance ' + esc(s.provenance) + (s.warnings.length ? ' · ' + esc(s.warnings.join(' ')) : '') + '</p>' + (s.raw ? '<pre>' + esc(s.raw) + '</pre>' : kv(s.fields))).join('') || '<p>None.</p>',
       '<h2>Limitations</h2><ul>' + d.limitations.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>',
       '<div class="wm">' + esc(d.watermark) + '</div></body></html>',
@@ -105,6 +117,6 @@
     return parts.join('\n');
   }
 
-  const api = { buildReport, WATERMARK, LIMITATIONS, esc };
+  const api = { buildReport, WATERMARK, WATERMARK_REPLAY, WATERMARK_IMPORT, LIMITATIONS, esc };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PLReport = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
