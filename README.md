@@ -1,5 +1,7 @@
 # PURPLELAB
 
+> **Status: in progress.** PURPLELAB is under active development. Features may change, and some areas are still being built and tested. Feedback and issues are welcome.
+
 **A detection-engineering and purple-team learning lab that runs in one web page or as a locked-down desktop app, on synthetic data, with an optional read-only import of your own lab logs.**
 
 You build a fictional adversary scenario from cards, a seeded simulator turns it into Sysmon-like telemetry, and you write detection rules with forms. Then you test those rules on labeled data, investigate the alerts in cases, check per-technique coverage and export an honest report. Guided Academy lessons walk you through each step.
