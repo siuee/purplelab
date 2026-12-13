@@ -28,16 +28,16 @@ test.before(async () => {
 });
 test.after(async () => { await browser.close(); });
 
-test('M0 shell: every route renders, demo dataset loads, disabled items explain why', async () => {
+test('M0/M4 shell: every route renders, demo dataset loads, disabled items explain why', async () => {
   await page.waitForSelector('#p-home h1');
-  for (const h of ['home', 'studio', 'telemetry', 'detection', 'alerts', 'attack', 'workspace']) {
+  for (const h of ['home', 'studio', 'telemetry', 'detection', 'alerts', 'cases', 'coverage', 'attack', 'workspace']) {
     await goto(h);
     assert.ok(await page.locator('#p-' + h).isVisible(), h + ' visible');
     assert.ok((await page.locator('#p-' + h).innerText()).length > 20, h + ' has content');
   }
   const disabled = page.locator('nav button[disabled]');
-  assert.equal(await disabled.count(), 5);
-  assert.match(await disabled.first().innerText(), /planned M4/);
+  assert.equal(await disabled.count(), 3);
+  assert.match(await disabled.first().innerText(), /planned M7/);
   await goto('home'); await shot('01-home');
 });
 
@@ -246,6 +246,86 @@ test('DET-03 + SOC-01 alert opens the exact event and keeps the rule version pin
   await goto('alerts'); await page.locator('#p-alerts .alist button').first().click(); await shot('06-alerts');
 });
 
+test('M4 case from alerts: hypothesis, evidence graph with unobserved parent, trace highlight, timeline to telemetry', async () => {
+  await goto('alerts');
+  // pick the last alert whose event was started by the document viewer (the modeled chain)
+  const idx = await page.evaluate(() => {
+    const w = window.__purplelab.ws, all = [];
+    w.runs.forEach(r => r.alerts.forEach(a => all.push({ a, r })));
+    let best = -1;
+    all.forEach((x, i) => { const e = x.r.events.find(e => e.id === x.a.event_ids[0]); if (x.r === w.runs[0] && e && e.fields.ParentImage === 'C:\\Lab\\DocViewer.exe') best = i; });
+    return best;
+  });
+  assert.ok(idx >= 0, 'a modeled-chain alert exists');
+  await page.locator('#p-alerts .alist button').nth(idx).click();
+  await page.selectOption('#acase', '_new');
+  await page.click('#acaseB');
+  let w = await ws();
+  assert.equal(w.cases.length, 1);
+  assert.equal(w.cases[0].alertRefs.length, 1);
+  assert.match(await page.locator('#alertpane').innerText(), /In .*ExampleApp started/);
+  await page.locator('#p-alerts .alist button').nth(0).click();
+  await page.selectOption('#acase', w.cases[0].id);
+  await page.click('#acaseB');
+  w = await ws();
+  assert.equal(w.cases[0].alertRefs.length, idx === 0 ? 1 : 2);
+  await goto('cases');
+  await page.fill('#c-hypothesis', 'ExampleApp was started by the document viewer and then listed processes.');
+  await page.fill('#c-alternatives', 'The software center also starts ExampleApp.');
+  await page.selectOption('#cstatus', 'investigating');
+  const unobs = page.locator('.egraph .gnode.unobs');
+  assert.ok(await unobs.count() >= 1, 'document viewer parent shown as not observed');
+  assert.ok(await page.locator('.egraph .gnode').count() >= 3);
+  const seed = page.locator('.egraph .gnode.seed').first();
+  await seed.focus(); await page.keyboard.press('Enter');
+  assert.ok(await page.locator('#gsel').isVisible());
+  assert.ok(await page.locator('.egraph .gedge.on').count() >= 1, 'trace highlights edges');
+  assert.match(await page.locator('#gsel').innerText(), /Process GUID/);
+  await shot('08-case');
+  const rows = page.locator('#p-cases table').last().locator('tbody tr');
+  assert.ok(await rows.count() >= 2, 'timeline lists events');
+  await rows.first().locator('button:has-text("Open")').click();
+  await page.waitForTimeout(150);
+  assert.equal(await page.evaluate(() => location.hash), '#telemetry');
+  w = await ws();
+  assert.equal(w.cases[0].status, 'investigating');
+  assert.match(w.cases[0].hypothesis, /document viewer/);
+});
+
+test('M4 coverage matrix: states and counts match the engine, drill-down lists runs and recorded tests', async () => {
+  await goto('coverage');
+  const cov = await page.evaluate(() => window.__purplelab.PL.coverage(window.__purplelab.ws));
+  const cell = id => page.locator('.covcell[data-tid="' + id + '"]').innerText();
+  assert.match(await cell('T1082'), /detected/);
+  assert.ok((await cell('T1082')).includes(cov.T1082.detected + ' of ' + cov.T1082.events + ' modeled events alerted'));
+  assert.match(await cell('T1057'), new RegExp(cov.T1057.status));
+  assert.match(await cell('T1083'), /not tested/);
+  for (const t of ['T1082', 'T1057', 'T1083', 'T1059', 'T1074']) assert.ok(!(await cell(t)).includes('%'), 'no percentages in the matrix');
+  await page.click('.covcell[data-tid="T1082"]');
+  const d = await page.locator('#covdetail').innerText();
+  assert.match(d, /Runs that modeled it/);
+  assert.match(d, /Recorded rule tests/);
+  assert.ok(cov.T1082.evaluations.length >= 2, 'v1 and v2 tests were recorded');
+  assert.match(d, /ExampleApp started v2/);
+  await shot('09-coverage');
+});
+
+test('M4 Sigma export: saved version exports, unsupported draft is flagged and not translated', async () => {
+  await goto('detection');
+  await page.selectOption('#sgv', 'v2');
+  const y = await page.locator('#sigmayaml').innerText();
+  assert.match(y, /category: process_creation/);
+  assert.match(y, /ParentImage\|endswith: 'DocViewer\.exe'/);
+  assert.match(y, /condition: selection_1 and selection_2/);
+  assert.match(y, /Not a production detection/);
+  await page.getByLabel('File (11)').check();
+  await page.selectOption('#sgv', 'draft');
+  assert.match(await page.locator('#sigmaout').innerText(), /Not exportable as Sigma[\s\S]*one log source/);
+  assert.equal(await page.locator('#sigmayaml').count(), 0);
+  await shot('10-sigma');
+  await page.click('button:has-text("Discard draft edits")');
+});
+
 test('DATA-01 reload restores rules, runs, triage and journey progress', async () => {
   const before = await ws();
   await page.waitForTimeout(500);
@@ -253,10 +333,12 @@ test('DATA-01 reload restores rules, runs, triage and journey progress', async (
   const after = await ws();
   assert.equal(after.rules[0].versions.length, before.rules[0].versions.length);
   assert.equal(after.runs.length, before.runs.length);
+  assert.equal(after.cases.length, 1);
+  assert.equal(after.evaluations.length, before.evaluations.length);
   const a = after.runs.flatMap(r => r.alerts).find(x => x.disposition === 'benign');
   assert.ok(a && /benign lookalike/.test(a.notes));
   await goto('home');
-  assert.match(await page.locator('#p-home').innerText(), /8 of 8 done/);
+  assert.match(await page.locator('#p-home').innerText(), /10 of 10 done/);
   assert.match(await page.locator('#save').innerText(), /Local workspace|Saved in this browser/);
 });
 
@@ -293,7 +375,7 @@ test('SEC-02 oversized import is rejected', async () => {
 });
 
 test('A11Y-01 (partial) every visible control has an accessible name; studio usable at 1024x768', async () => {
-  for (const h of ['home', 'studio', 'telemetry', 'detection', 'alerts', 'attack', 'workspace']) {
+  for (const h of ['home', 'studio', 'telemetry', 'detection', 'alerts', 'cases', 'coverage', 'attack', 'workspace']) {
     await goto(h);
     const unnamed = await page.evaluate(() => [...document.querySelectorAll('button, select, input, textarea')].filter(el => el.offsetParent !== null).filter(el => {
       const name = (el.getAttribute('aria-label') || el.textContent || '').trim();

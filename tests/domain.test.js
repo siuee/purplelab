@@ -199,8 +199,8 @@ function sampleWorkspace() {
     schema: PL.SCHEMA, schemaVersion: PL.SCHEMA_VERSION, exportedAt: '2026-12-13T00:00:00Z',
     scenarios: [PL.beginnerScenario()],
     rules: [{ id: 'rule-1', enabled: true, draft: clone(rule), versions: [{ version: 1, savedAt: 'x', rule }] }],
-    runs: [{ id: 'run-1', scenarioId: 'sc-beginner', events: plan.events, labels: plan.labels, alerts: runner.alerts, pinned: runner.pinned, status: 'done' }],
-    settings: {}, progress: {},
+    runs: [{ id: 'run-1', scenarioId: 'sc-beginner', scenarioSnapshot: PL.beginnerScenario(), events: plan.events, labels: plan.labels, alerts: runner.alerts, pinned: runner.pinned, status: 'done' }],
+    settings: {}, progress: {}, cases: [], evaluations: [],
   };
 }
 
@@ -229,4 +229,107 @@ test('SEC-02 oversized import rejected before parsing', () => {
 test('engine source contains no dynamic code execution or network APIs', () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '../src/domain.js'), 'utf8');
   for (const bad of ['eval(', 'new Function', 'fetch(', 'XMLHttpRequest', 'WebSocket', 'child_process', 'require(\'fs']) assert.ok(!src.includes(bad), bad);
+});
+
+// ---------------- M4 ----------------
+test('M4 v1 workspace files are migrated to v2 without losing data', () => {
+  const ws = sampleWorkspace();
+  const v1 = clone(ws); v1.schemaVersion = 1; delete v1.cases; delete v1.evaluations;
+  const r = PL.parseWorkspace(JSON.stringify(v1));
+  assert.equal(r.ok, true, r.errors.join(' '));
+  assert.equal(r.migratedFrom, 1);
+  assert.equal(r.ws.schemaVersion, 2);
+  assert.deepEqual(r.ws.cases, []); assert.deepEqual(r.ws.evaluations, []);
+  assert.deepEqual(r.ws.runs, v1.runs); assert.deepEqual(r.ws.rules, v1.rules); assert.deepEqual(r.ws.scenarios, v1.scenarios);
+});
+
+test('M4 cases must reference alerts that exist; bad evaluations rejected', () => {
+  const ws = sampleWorkspace();
+  const a = ws.runs[0].alerts[0];
+  ws.cases.push({ id: 'case-1', title: 'Doc viewer chain', status: 'open', hypothesis: 'h', alternatives: '', recommendation: '', notes: '', alertRefs: [{ runId: 'run-1', alertId: a.id }], createdAt: 'x' });
+  assert.equal(PL.parseWorkspace(JSON.stringify(ws)).ok, true);
+  const bad = clone(ws); bad.cases[0].alertRefs[0].alertId = 'ghost';
+  assert.equal(PL.parseWorkspace(JSON.stringify(bad)).ok, false);
+  const bad2 = clone(ws); bad2.cases[0].status = 'deleted';
+  assert.equal(PL.parseWorkspace(JSON.stringify(bad2)).ok, false);
+  const bad3 = clone(ws); bad3.evaluations.push({ ruleId: 'r', version: 0, datasetId: 'd', tp: 1, fp: 0, tn: 0, fn: 0, incPos: 0, incNeg: 0, n: 1, attack: [] });
+  assert.equal(PL.parseWorkspace(JSON.stringify(bad3)).ok, false);
+});
+
+test('M4 evidence graph: run-scoped process nodes, parent chain, unobserved parent, children, trace', () => {
+  const ws = sampleWorkspace(), run = ws.runs[0];
+  const sys = run.events.filter(e => e.node_id === 'n-sysinfo').pop();
+  const g = PL.evidenceGraph([{ run, eventIds: [sys.id] }]);
+  const me = g.nodes.find(n => n.guid === sys.process_guid);
+  assert.ok(me.seed && me.observed);
+  const parent = g.nodes.find(n => n.guid === sys.parent_guid);
+  assert.equal(parent.observed, false, 'document viewer never appears as a process event');
+  assert.equal(parent.image, 'C:\\Lab\\DocViewer.exe');
+  assert.ok(g.edges.some(e => e.from === parent.key && e.to === me.key));
+  const kids = g.edges.filter(e => e.from === me.key);
+  assert.ok(kids.length >= 1, 'process discovery children are linked');
+  assert.ok(g.nodes.every(n => n.key.startsWith(run.id + '|')));
+  const tr = PL.traceSet(g, me.key);
+  assert.ok(tr.has(parent.key) && kids.every(k => tr.has(k.to)));
+  // the same GUID in another run is a different process
+  const run2 = clone(run); run2.id = 'run-2';
+  const g2 = PL.evidenceGraph([{ run, eventIds: [sys.id] }, { run: run2, eventIds: [sys.id] }]);
+  assert.equal(g2.nodes.length, g.nodes.length * 2);
+});
+
+test('M4 evidence graph flags a looping parent chain instead of hanging', () => {
+  const run = { id: 'r', events: [
+    { id: 'a', event_id: 1, host: 'H', process_guid: 'p1', parent_guid: 'p2', fields: { Image: 'A' } },
+    { id: 'b', event_id: 1, host: 'H', process_guid: 'p2', parent_guid: 'p1', fields: { Image: 'B' } }] };
+  const g = PL.evidenceGraph([{ run, eventIds: ['a'] }]);
+  assert.equal(g.cycle, true);
+  assert.equal(g.nodes.length, 2);
+});
+
+test('M4 coverage reports counts and evidence-based states, never percentages', () => {
+  const empty = PL.coverage({ runs: [], rules: [], evaluations: [] });
+  assert.ok(Object.values(empty).every(c => c.status === 'not tested'));
+  const ws = sampleWorkspace();
+  let cov = PL.coverage(ws);
+  assert.equal(cov.T1082.status, 'detected', 'starter rule alerts on modeled sysinfo events');
+  assert.equal(cov.T1082.detected, cov.T1082.events);
+  assert.equal(cov.T1057.status, 'missed', 'TaskLister events are not matched by the starter rule');
+  assert.equal(cov.T1083.status, 'not tested');
+  // no pinned rules: telemetry only
+  const noRules = clone(ws); noRules.runs[0].pinned = []; noRules.runs[0].alerts = [];
+  cov = PL.coverage(noRules);
+  assert.equal(cov.T1082.status, 'telemetry available');
+  assert.equal(cov.T1082.unevaluated, cov.T1082.events);
+  noRules.evaluations.push({ ruleId: 'rule-1', version: 1, datasetId: 'fx', tp: 1, fp: 0, tn: 0, fn: 0, incPos: 0, incNeg: 0, n: 1, attack: ['T1082'] });
+  assert.equal(PL.coverage(noRules).T1082.status, 'rule tested');
+  // missing ParentImage makes a refined rule inconclusive, not missed
+  const inc = clone(ws);
+  inc.runs[0].pinned[0].rule.root.children = [{ type: 'cond', field: 'ParentImage', op: 'endswith', value: 'DocViewer.exe', caseSensitive: false, negate: false }];
+  inc.runs[0].alerts = [];
+  inc.runs[0].events.filter(e => e.node_id === 'n-sysinfo').forEach(e => { delete e.fields.ParentImage; });
+  assert.equal(PL.coverage(inc).T1082.status, 'inconclusive');
+  for (const c of Object.values(PL.coverage(ws))) for (const v of Object.values(c)) assert.ok(typeof v !== 'number' || Number.isInteger(v), 'only whole counts');
+});
+
+test('M4 Sigma export: supported subset translates; unsupported features are flagged, not guessed', () => {
+  const r = PL.starterRuleDraft();
+  const s = PL.toSigma(r, { ruleId: 'rule-starter', version: 1, savedAt: '2026-12-13T00:00:00Z' });
+  assert.match(s.yaml, /category: process_creation/);
+  assert.match(s.yaml, /Image\|endswith: 'ExampleApp\.exe'/);
+  assert.match(s.yaml, /condition: selection_1\n/);
+  assert.match(s.yaml, /- attack\.t1082/);
+  assert.match(s.yaml, /synthetic data\. Not a production detection/);
+  assert.equal(s.yaml, PL.toSigma(r, { ruleId: 'rule-starter', version: 1, savedAt: '2026-12-13T00:00:00Z' }).yaml, 'deterministic');
+  const multi = clone(r); multi.eventIds = [1, 11];
+  assert.equal(PL.toSigma(multi).yaml, null);
+  assert.match(PL.toSigma(multi).unsupported[0], /one log source/);
+  const act = clone(r); act.root.children.push({ type: 'cond', field: 'Activity', op: 'contains', value: 'x' });
+  assert.match(PL.toSigma(act).unsupported.join(' '), /Activity/);
+  const eid = clone(r); eid.root.children.push({ type: 'cond', field: 'EventID', op: 'equals', value: '1' });
+  assert.match(PL.toSigma(eid).unsupported.join(' '), /event scope/);
+  const neg = clone(r); neg.root.children.push({ type: 'cond', field: 'ParentImage', op: 'endswith', value: 'X', negate: true });
+  assert.ok(PL.toSigma(neg).warnings.some(w => /NOT behaves differently/.test(w)));
+  assert.equal(PL.sigmaLiteral('a*b?c\\'), 'a\\*b\\?c\\\\');
+  assert.equal(PL.sigmaLiteral('C:\\Lab\\x'), 'C:\\Lab\\x', 'ordinary path backslashes stay as they are');
+  assert.match(PL.stableUuid('x'), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 });

@@ -1,0 +1,15 @@
+const P = require('../src/domain.js');
+const base = () => P.starterRuleDraft();
+const C = (field, op, value, x) => Object.assign({ type: 'cond', field, op, value, caseSensitive: false, negate: false }, x || {});
+const cases = [];
+const add = (name, mut, expect, modes) => { const r = base(); mut(r); const s = P.toSigma(r, { ruleId: name, version: 1, savedAt: '2026-12-13T00:00:00Z' }); if (!s.yaml) throw new Error(name + ': ' + s.unsupported.join(' ')); cases.push({ name, yaml: s.yaml, expect, modes }); };
+add('starter', () => {}, { selection_1: 'ExampleApp.exe' }, { selection_1: 'endswith' });
+add('refined', r => r.root.children.push(C('ParentImage', 'endswith', 'DocViewer.exe')));
+add('nested-or-not', r => r.root.children.push({ type: 'group', op: 'OR', negate: true, children: [C('User', 'contains', 'svc-'), C('ParentImage', 'startswith', 'C:\\Lab\\Soft')] }));
+add('cased-exists', r => { r.root.children.push(C('ParentImage', 'exists', '')); r.root.children[0].caseSensitive = true; });
+add('wildcard-and-quotes', r => { r.root.children[0] = C('Image', 'equals', "C:\\Lab\\it's*odd?.exe"); r.root.children.push(C('ParentImage', 'endswith', 'trailing\\')); }, { selection_1: "C:\\Lab\\it's*odd?.exe", selection_2: 'trailing\\' }, { selection_1: 'equals', selection_2: 'endswith' });
+add('numeric', r => r.root.children.push(C('IntegrityLevel', 'gte', '3')));
+add('host-guid', r => { r.root.children.push(C('Host', 'equals', 'LAB-WS01'), C('ParentProcessGuid', 'exists', '', { negate: true })); });
+add('dns', r => { r.eventIds = [22]; r.attack = []; r.root.children = [C('QueryName', 'endswith', '.invalid')]; });
+add('file', r => { r.eventIds = [11]; r.attack = ['T1074']; r.root.children = [C('TargetFilename', 'contains', '\\Staging\\')]; });
+require('fs').writeFileSync(process.argv[2], JSON.stringify(cases));

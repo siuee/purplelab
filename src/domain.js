@@ -5,7 +5,7 @@
   'use strict';
 
   const SCHEMA = 'purplelab.workspace';
-  const SCHEMA_VERSION = 1;
+  const SCHEMA_VERSION = 2;
   const LIMITS = {
     maxNodes: 100, maxEvents: 10000, maxEventsPerNode: 200, maxDuration: 3600,
     maxLabel: 60, maxValue: 200, maxConds: 30, maxDepth: 4, maxBackground: 500,
@@ -522,6 +522,7 @@
       else r.pinned.forEach(p => validateRule(p && p.rule).forEach(e => errs.push('Run ' + (i + 1) + ' pinned rule: ' + e)));
     });
     if (!isObj(ws.settings)) errs.push('Settings missing.');
+    if (!errs.length) validateCasesAndEvals(ws, errs);
     return errs.slice(0, 25);
   }
   function parseWorkspace(text) {
@@ -529,8 +530,9 @@
     if (text.length > LIMITS.maxImportBytes) return { ok: false, errors: ['File is larger than ' + (LIMITS.maxImportBytes / 1048576) + ' MB.'] };
     let obj;
     try { obj = JSON.parse(text); } catch (e) { return { ok: false, errors: ['Not valid JSON: ' + clip(e.message, 120)] }; }
-    const errors = validateWorkspace(obj);
-    return errors.length ? { ok: false, errors } : { ok: true, ws: obj, errors: [] };
+    const m = migrateWorkspace(obj);
+    const errors = validateWorkspace(m.ws);
+    return errors.length ? { ok: false, errors } : { ok: true, ws: m.ws, errors: [], migratedFrom: m.migrated ? m.from : null };
   }
 
   // ---------- built-in content ----------
@@ -566,8 +568,205 @@
     return [mk('fx-train', 'Training fixture', 1001, 60, 10), mk('fx-holdout', 'Held-out fixture', 2002, 80, 15)];
   }
 
+  // ---------- M4: cases, evidence graph, coverage, Sigma subset ----------
+  const CASE_STATUS = ['open', 'investigating', 'closed'];
+  const COVERAGE_STATES = {
+    'not tested': 'No run or rule test touches this technique yet.',
+    'simulated': 'A run included a card mapped to it, but no events from that card were emitted.',
+    'telemetry available': 'Modeled events were emitted, but no enabled rule was pinned to those runs and no saved rule tagged with it has been tested.',
+    'rule tested': 'A saved rule version tagged with it was tested on a labeled dataset; no run has evaluated it on modeled events yet.',
+    'detected': 'At least one modeled event for it raised an alert in a run.',
+    'missed': 'Rules ran on its modeled events and none matched.',
+    'inconclusive': 'Rules ran on its modeled events; none matched and at least one result was unknown because data was missing.',
+  };
+
+  // Non-destructive upgrade of older workspace files. Returns a new object; never deletes data.
+  function migrateWorkspace(obj) {
+    if (!isObj(obj) || obj.schema !== SCHEMA) return { ws: obj, migrated: false };
+    if (obj.schemaVersion === 1) {
+      const ws = Object.assign({}, obj, { schemaVersion: 2, cases: [], evaluations: [] });
+      return { ws, migrated: true, from: 1 };
+    }
+    return { ws: obj, migrated: false };
+  }
+
+  function validateCasesAndEvals(ws, errs) {
+    if (!Array.isArray(ws.cases) || ws.cases.length > 100) { errs.push('Case list missing or too long.'); return; }
+    const alertIndex = new Set();
+    (ws.runs || []).forEach(r => (r.alerts || []).forEach(a => alertIndex.add(r.id + '|' + a.id)));
+    const ids = new Set();
+    ws.cases.forEach((c, i) => {
+      if (!isObj(c) || typeof c.id !== 'string' || !ID_RE.test(c.id) || ids.has(c.id)) { errs.push('Case ' + (i + 1) + ' has a missing or duplicate id.'); return; }
+      ids.add(c.id);
+      if (typeof c.title !== 'string' || !c.title.trim() || c.title.length > 120) errs.push('Case ' + (i + 1) + ' title must be 1 to 120 characters.');
+      if (!CASE_STATUS.includes(c.status)) errs.push('Case ' + (i + 1) + ' has an unknown status.');
+      for (const k of ['hypothesis', 'alternatives', 'recommendation', 'notes']) if (typeof c[k] !== 'string' || c[k].length > 4000) errs.push('Case ' + (i + 1) + ' ' + k + ' must be text up to 4000 characters.');
+      if (!Array.isArray(c.alertRefs) || c.alertRefs.length > 200) { errs.push('Case ' + (i + 1) + ' alert list missing.'); return; }
+      for (const ref of c.alertRefs) if (!isObj(ref) || !alertIndex.has(ref.runId + '|' + ref.alertId)) { errs.push('Case ' + (i + 1) + ' points to an alert that is not in this workspace.'); break; }
+    });
+    if (!Array.isArray(ws.evaluations) || ws.evaluations.length > 500) { errs.push('Evaluation list missing or too long.'); return; }
+    ws.evaluations.forEach((e, i) => {
+      if (!isObj(e) || typeof e.ruleId !== 'string' || !Number.isInteger(e.version) || e.version < 1 || typeof e.datasetId !== 'string' ||
+        ['tp', 'fp', 'tn', 'fn', 'incPos', 'incNeg', 'n'].some(k => !Number.isInteger(e[k]) || e[k] < 0) || !Array.isArray(e.attack) || e.attack.some(a => typeof a !== 'string'))
+        errs.push('Evaluation ' + (i + 1) + ' is malformed.');
+    });
+  }
+
+  // Process graph for a set of alerted events. Keys are run-scoped: the same GUID in two runs is two processes.
+  function evidenceGraph(items) {
+    const nodes = new Map(), edges = new Map();
+    let cycle = false;
+    const addNode = (run, guid, info) => {
+      const key = run.id + '|' + guid;
+      if (!nodes.has(key)) nodes.set(key, Object.assign({ key, runId: run.id, guid, seed: false, eventIds: run.events.filter(e => e.process_guid === guid).map(e => e.id) }, info));
+      return nodes.get(key);
+    };
+    const addEdge = (a, b) => { edges.set(a + '>' + b, { from: a, to: b }); };
+    for (const { run, eventIds } of items) {
+      const procByGuid = new Map();
+      run.events.forEach(e => { if (e.event_id === 1 && !procByGuid.has(e.process_guid)) procByGuid.set(e.process_guid, e); });
+      for (const id of eventIds) {
+        const ev = run.events.find(e => e.id === id);
+        if (!ev) continue;
+        const own = procByGuid.get(ev.process_guid);
+        const me = addNode(run, ev.process_guid, { host: ev.host, image: (own || ev).fields.Image || null, observed: !!own });
+        me.seed = true;
+        // ancestors
+        let child = me, childEv = own || ev, seen = new Set([ev.process_guid]), guard = 0;
+        while (childEv && childEv.parent_guid && guard++ < 25) {
+          const pg = childEv.parent_guid;
+          if (seen.has(pg)) { cycle = true; break; }
+          seen.add(pg);
+          const pe = procByGuid.get(pg);
+          const pn = addNode(run, pg, { host: ev.host, image: pe ? pe.fields.Image || null : childEv.fields.ParentImage || null, observed: !!pe });
+          addEdge(pn.key, child.key);
+          if (!pe) break;
+          child = pn; childEv = pe;
+        }
+        // direct children
+        run.events.filter(e => e.event_id === 1 && e.parent_guid === ev.process_guid && e.process_guid !== ev.process_guid).forEach(c => {
+          const cn = addNode(run, c.process_guid, { host: c.host, image: c.fields.Image || null, observed: true });
+          addEdge(me.key, cn.key);
+        });
+      }
+    }
+    // depth = longest path from a root, bounded
+    const list = [...nodes.values()], E = [...edges.values()];
+    list.forEach(n => { n.depth = 0; });
+    for (let i = 0; i < list.length; i++) for (const e of E) { const a = nodes.get(e.from), b = nodes.get(e.to); if (b.depth < a.depth + 1 && a.depth + 1 < 50) b.depth = a.depth + 1; }
+    return { nodes: list, edges: E, cycle };
+  }
+  function traceSet(graph, key) {
+    const up = new Set([key]), down = new Set([key]);
+    let changed = true;
+    while (changed) { changed = false; for (const e of graph.edges) { if (up.has(e.to) && !up.has(e.from)) { up.add(e.from); changed = true; } if (down.has(e.from) && !down.has(e.to)) { down.add(e.to); changed = true; } } }
+    return new Set([...up, ...down]);
+  }
+
+  function coverage(ws) {
+    const res = {};
+    for (const t of ATTACK.techniques) {
+      const kinds = Object.keys(KINDS).filter(k => KINDS[k].attack === t.id);
+      const c = { id: t.id, kinds, scenarios: new Set(), runsSimulated: 0, runsWithEvents: 0, runsEvaluated: 0, events: 0, detected: 0, missed: 0, inconclusive: 0, unevaluated: 0, perRun: [], rules: [], evaluations: [] };
+      for (const run of ws.runs || []) {
+        const snap = run.scenarioSnapshot;
+        if (!snap) continue;
+        const nodeIds = new Set(snap.nodes.filter(n => kinds.includes(n.kind)).map(n => n.id));
+        if (!nodeIds.size) continue;
+        c.runsSimulated++; c.scenarios.add(snap.title);
+        const evs = run.events.filter(e => nodeIds.has(e.node_id));
+        if (!evs.length) continue;
+        c.runsWithEvents++;
+        const alerted = new Set(run.alerts.flatMap(a => a.event_ids));
+        const pr = { runId: run.id, title: snap.title, events: evs.length, detected: 0, missed: 0, inconclusive: 0, unevaluated: 0, rules: run.pinned.map(p => p.rule.title + ' v' + p.version) };
+        for (const ev of evs) {
+          if (!run.pinned.length) { pr.unevaluated++; continue; }
+          if (alerted.has(ev.id)) { pr.detected++; continue; }
+          const rs = run.pinned.map(p => evaluateRule(p.rule, ev).r);
+          if (rs.includes(T)) pr.detected++; else if (rs.includes(U)) pr.inconclusive++; else pr.missed++;
+        }
+        if (run.pinned.length) c.runsEvaluated++;
+        ['detected', 'missed', 'inconclusive', 'unevaluated'].forEach(k => { c[k] += pr[k]; });
+        c.events += evs.length;
+        c.perRun.push(pr);
+      }
+      c.rules = (ws.rules || []).filter(r => r.versions.length && r.versions[r.versions.length - 1].rule.attack.includes(t.id))
+        .map(r => ({ id: r.id, title: r.versions[r.versions.length - 1].rule.title, version: r.versions.length, enabled: r.enabled }));
+      c.evaluations = (ws.evaluations || []).filter(e => e.attack.includes(t.id));
+      const evaluatedEvents = c.detected + c.missed + c.inconclusive;
+      c.status = evaluatedEvents ? (c.detected ? 'detected' : c.inconclusive ? 'inconclusive' : 'missed')
+        : c.evaluations.length ? 'rule tested' : c.runsWithEvents ? 'telemetry available' : c.runsSimulated ? 'simulated' : 'not tested';
+      c.scenarios = [...c.scenarios];
+      res[t.id] = c;
+    }
+    return res;
+  }
+
+  // ---- Sigma subset export. Only what maps cleanly; everything else is reported, not guessed. ----
+  const SIGMA_LOGSOURCE = { 1: 'process_creation', 11: 'file_event', 22: 'dns_query' };
+  const SIGMA_FIELD = { Image: 'Image', ParentImage: 'ParentImage', User: 'User', IntegrityLevel: 'IntegrityLevel', TargetFilename: 'TargetFilename', QueryName: 'QueryName', ProcessGuid: 'ProcessGuid', ParentProcessGuid: 'ParentProcessGuid', Host: 'Computer' };
+  const SIGMA_MOD = { equals: '', contains: '|contains', startswith: '|startswith', endswith: '|endswith', exists: '|exists', gt: '|gt', gte: '|gte', lt: '|lt', lte: '|lte' };
+  const SIGMA_LEVEL = { informational: 'informational', low: 'low', medium: 'medium', high: 'high' };
+  function fnv(str, seed) { let h = seed >>> 0; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h >>> 0; }
+  function stableUuid(str) {
+    const hex = [0x811c9dc5, 0x01000193, 0xdeadbeef, 0x12345678].map(s => fnv(str, s).toString(16).padStart(8, '0')).join('');
+    return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-4' + hex.slice(13, 16) + '-' + ((parseInt(hex[16], 16) & 3) | 8).toString(16) + hex.slice(17, 20) + '-' + hex.slice(20, 32);
+  }
+  const yq = s => "'" + String(s).replace(/\s+/g, ' ').replace(/'/g, "''") + "'";
+  // Sigma wildcards are * and ?; a backslash before *, ? or another backslash is an escape. Make values literal.
+  const sigmaLiteral = v => String(v).replace(/\\(?=[*?\\]|$)/g, '\\\\').replace(/([*?])/g, '\\$1');
+  function toSigma(rule, meta) {
+    meta = meta || {};
+    const unsupported = [], warnings = [];
+    const errs = validateRule(rule);
+    if (errs.length) return { yaml: null, unsupported: errs, warnings };
+    if (rule.eventIds.length !== 1) unsupported.push('A Sigma rule has one log source. Scope this rule to exactly one event type (now: ' + (rule.eventIds.join(', ') || 'all') + ').');
+    const sels = [];
+    let hasNot = false, usesHost = false;
+    const walk = (node, top) => {
+      if (node.type === 'cond') {
+        if (!SIGMA_FIELD[node.field]) { unsupported.push('Field "' + node.field + '" has no Sigma equivalent' + (node.field === 'EventID' ? ' (use the event scope instead).' : ' (it is a PURPLELAB teaching field).')); return 'x'; }
+        if (node.field === 'Host') usesHost = true;
+        if (node.negate) hasNot = true;
+        let key = SIGMA_FIELD[node.field] + SIGMA_MOD[node.op];
+        let val;
+        if (node.op === 'exists') val = 'true';
+        else if (NUMERIC_OPS.includes(node.op)) val = String(Number(node.value));
+        else { if (node.caseSensitive) key += '|cased'; val = yq(sigmaLiteral(node.value)); }
+        const name = 'selection_' + (sels.length + 1);
+        sels.push({ name, key, val });
+        return (node.negate ? 'not ' : '') + name;
+      }
+      if (node.negate) hasNot = true;
+      const inner = node.children.map(c => walk(c, false)).join(node.op === 'AND' ? ' and ' : ' or ');
+      return node.negate ? 'not (' + inner + ')' : top || node.children.length === 1 ? inner : '(' + inner + ')';
+    };
+    const cond = walk(rule.root, true);
+    if (unsupported.length) return { yaml: null, unsupported, warnings };
+    if (hasNot) warnings.push('NOT behaves differently: Sigma backends treat a missing field as "does not match", so NOT over a missing field matches. In PURPLELAB the same case is unknown.');
+    warnings.push('A missing field in Sigma is simply a non-match. PURPLELAB’s "inconclusive" results have no Sigma equivalent.');
+    if (usesHost) warnings.push('Host is exported as the Computer field.');
+    const tactics = [...new Set(rule.attack.flatMap(id => (ATTACK.techniques.find(t => t.id === id) || { tactics: [] }).tactics))];
+    const tags = tactics.map(t => 'attack.' + t.toLowerCase().replace(/\s+/g, '-')).concat(rule.attack.map(id => 'attack.' + id.toLowerCase()));
+    const date = (meta.savedAt || '2026-01-01').slice(0, 10);
+    const lines = [
+      'title: ' + yq(rule.title),
+      'id: ' + stableUuid((meta.ruleId || rule.title) + ':' + (meta.version || 0)),
+      'status: experimental',
+      'description: ' + yq((rule.description ? rule.description.trim().replace(/\.?$/, '. ') : '') + 'Exported from PURPLELAB ' + (meta.version ? 'v' + meta.version : 'draft') + ' of a teaching rule tested only on synthetic data. Not a production detection.'),
+      'author: PURPLELAB learner',
+      'date: ' + date,
+    ];
+    if (tags.length) lines.push('tags:', ...tags.map(t => '  - ' + t));
+    lines.push('logsource:', '  category: ' + SIGMA_LOGSOURCE[rule.eventIds[0]], '  product: windows', 'detection:');
+    for (const s of sels) lines.push('  ' + s.name + ':', '    ' + s.key + ': ' + s.val);
+    lines.push('  condition: ' + cond, 'falsepositives:', '  - ' + yq(rule.fpNotes || 'Unknown'), 'level: ' + SIGMA_LEVEL[rule.severity]);
+    return { yaml: lines.join('\n') + '\n', unsupported, warnings };
+  }
+
   const api = { SCHEMA, SCHEMA_VERSION, LIMITS, HOSTS, HOST_IDS, ATTACK, KINDS, FIELDS, OPERATORS, NUMERIC_OPS, SEVERITIES, DISPOSITIONS, VIRTUAL_START,
     PLError, mulberry32, newNode, validateScenario, generateRun, evaluateRule, evalCond, and3, or3, not3, validateRule, describeLogic, metrics, Runner,
-    validateWorkspace, parseWorkspace, starterRuleDraft, beginnerScenario, fixtures, T, F, U };
+    validateWorkspace, parseWorkspace, starterRuleDraft, beginnerScenario, fixtures, T, F, U,
+    CASE_STATUS, COVERAGE_STATES, migrateWorkspace, evidenceGraph, traceSet, coverage, toSigma, sigmaLiteral, stableUuid };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PL = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

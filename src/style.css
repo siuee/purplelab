@@ -146,3 +146,17 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
 .runbar button,.runbar select{min-height:32px;padding:3px 10px}
 #toast{top:56px;bottom:auto}
 @media (max-width:1180px){.palette .small{display:none}.runbar{grid-template-columns:minmax(0,1fr)}.runbar .feed{display:none}}
+/* M4 */
+.gwrap{border:1px solid var(--line);border-radius:8px;background:var(--bg);max-height:460px}
+.egraph .gedge{fill:none;stroke:#5a6578;stroke-width:2}.egraph .gedge.on{stroke:var(--teal);stroke-width:3}
+.egraph .gnode{cursor:pointer}.egraph .gnode rect{fill:var(--s2);stroke:var(--line);stroke-width:1.5}
+.egraph .gnode.seed rect{stroke:var(--red);stroke-width:2}
+.egraph .gnode.unobs rect{stroke:var(--amber);stroke-dasharray:5 4;fill:var(--s1)}
+.egraph .gnode.sel rect{stroke:var(--blue);stroke-width:3}
+.egraph .gnode.dim{opacity:.35}
+.egraph .gnode:focus{outline:none}.egraph .gnode:focus-visible rect{stroke:var(--blue);stroke-width:3}
+.egraph .gt{fill:var(--ink);font:600 13px var(--sans)}.egraph .gs{fill:var(--mut);font:11px var(--mono)}
+.cov{display:grid;gap:10px}
+.covcell{display:block;width:100%;text-align:left;margin-bottom:8px;padding:10px;background:var(--s1)}
+.covcell[aria-pressed=true]{border-color:var(--blue);background:var(--blue2)}
+@media (max-width:900px){.cov{grid-template-columns:minmax(0,1fr)!important}}
