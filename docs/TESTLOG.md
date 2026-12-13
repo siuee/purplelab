@@ -1,54 +1,57 @@
 # PURPLELAB test log
 
-Latest run: 13 December 2026 (M4 build), in a Linux cloud container. Node v22.23.5, Playwright 1.63.0, Google Chrome for Testing 158.0.8127.88 (headless) against the built `dist/index.html` opened from `file://`, Python 3.13 with pySigma 2.4.0 in a local virtualenv.
+Latest run: 13 December 2026 (M5 build), in a Linux cloud container. Node v22.23.5, Playwright 1.63.0, Google Chrome for Testing 158.0.8127.88 (headless) against the built `dist/index.html` opened from `file://`; Python 3.13 with pySigma 2.4.0 in a local virtualenv.
 
 Commands:
 
 ```
 node build.js
 node --test tests/domain.test.js                         # 24 engine unit tests
-node --test tests/sigma.test.js                          # exports 9 rules, validates each with pySigma
-node --test --test-concurrency=1 tests/e2e.test.js        # 17 browser tests, one shared page, in order
+node --test tests/m5.test.js                             # 7 unit tests: templates, registry, Academy, reports, performance
+node --test tests/sigma.test.js                          # exports 10 rules, validates each with pySigma
+node --test --test-concurrency=1 tests/e2e.test.js        # 21 browser tests, run in order on one page (plus one fresh page)
 ```
 
-Result: **42 of 42 passed** (24 unit, 1 Sigma suite covering 9 exported rules, 17 end-to-end). Raw output is at the end.
+Result: **53 of 53 passed** (24 + 7 unit, 1 Sigma suite covering 10 exported rules, 21 end-to-end). Raw output is at the end.
 
-## Requirement-to-test traceability (blueprint section 16, plus M4)
+## Requirement-to-test traceability (blueprint section 16, plus milestones)
 
 | ID | Status | Executed by |
 |---|---|---|
-| UI-01 drag, connect, save, reopen | Passed | e2e 2: real HTML5 drag from palette, pointer drag from output port to card, mouse move, Save revision, reload, positions/params/edges compared. |
-| UI-02 keyboard Add and Move | Passed | e2e 3: Add via Enter inserts after selected card and re-routes edges; arrows move; C + Enter connects; Ctrl+Z / Ctrl+Y. |
-| RUN-01 same graph and seed twice | Passed | unit 1; e2e 6 (two full runs in the browser). |
-| RUN-02 cycle or over budget | Passed | unit 2, 3, 4; e2e 4. |
-| RUN-03 pause, step, stop | Passed | unit 12; e2e 5. |
-| DET-01 known positive and negative | Passed | unit 8, 15; e2e 8. |
-| DET-02 required field absent | Passed | unit 7 (truth tables), 9; e2e 8. |
-| DET-03 rule changed after run start | Passed | unit 13; e2e 9. |
-| MET-01 zero denominators | Passed | unit 10, 11. |
-| SOC-01 click alert | Passed | e2e 9 (exact event and pinned version; open in Telemetry Explorer). |
-| M4 cases and evidence trace | Passed | unit 19 to 22 (migration, case reference checks, graph with unobserved parent, run-scoped GUIDs, trace set, loop detection); e2e 10 (alert to new case, second alert to same case, hypothesis and status saved, unobserved parent drawn, keyboard select highlights trace, timeline opens the event). |
-| M4 coverage matrix | Passed | unit 23 (every state reachable from evidence; whole counts only); e2e 11 (cells match the engine, no percentages in the matrix, drill-down lists runs and recorded v1/v2 tests). |
-| M4 Sigma subset | Passed | unit 24 (mapping, determinism, unsupported multi-source / Activity / EventID flagged, NOT warning, wildcard escaping, UUID shape); Sigma suite (9 exports parsed and validated by pySigma, escaped values round-trip); e2e 12 (export in the UI, unsupported draft shows reasons and no YAML). |
-| DATA-01 reload | Passed | e2e 2 and 13 (rules, versions, runs, cases, evaluations, triage and journey progress, 10 of 10). |
-| DATA-02 malformed import | Passed | unit 16, 20; e2e 14. |
-| v1 to v2 migration | Passed | unit 19 (data preserved, lists added). Not exercised in the browser with a real v1 localStorage entry. |
-| SEC-01 unknown node kind or script payload | Passed | unit 5, 18; e2e 14. |
-| SEC-02 oversized file / XML entity | Partly | Oversized: unit 17, e2e 15. XML: not applicable, JSON import only. |
+| UI-01 drag, connect, save, reopen | Passed | e2e 2 |
+| UI-02 keyboard Add and Move | Passed | e2e 3, e2e 20 |
+| RUN-01 same graph and seed twice | Passed | unit 1; e2e 6; m5 1 (all six templates) |
+| RUN-02 cycle or over budget | Passed | unit 2, 3, 4; e2e 4 |
+| RUN-03 pause, step, stop | Passed | unit 12; e2e 5 |
+| DET-01 known positive and negative | Passed | unit 8, 15; e2e 8 |
+| DET-02 required field absent | Passed | unit 7, 9; e2e 8 |
+| DET-03 rule changed after run start | Passed | unit 13; e2e 9 |
+| MET-01 zero denominators | Passed | unit 10, 11; m5 6 (N/A in reports) |
+| SOC-01 click alert | Passed | e2e 9, e2e 10 |
+| M4 cases, evidence trace, coverage, Sigma | Passed | unit 19 to 24; Sigma suite; e2e 10, 11, 12 |
+| DATA-01 reload | Passed | e2e 2, 16 (rules, runs, cases, tests, quiz attempts, hints, saved views, 10 of 10 journey) |
+| DATA-02 malformed import | Passed | unit 16, 20; m5 5; e2e 17 |
+| Schema migration v1/v2 to v3 | Passed | unit 19 (data preserved). Not exercised with real old data in a browser. |
+| SEC-01 unknown node kind or script payload | Passed | unit 5, 18; e2e 17; m5 6 (hostile case title and notes stay escaped in reports) |
+| SEC-02 oversized file / XML entity | Partly | Oversized: unit 17, e2e 18. XML: not applicable (JSON import only). |
 | SEC-03 unauthorized IPC | Not applicable | No desktop bridge (M6). |
-| A11Y-01 keyboard-only exercise | Partly | e2e 3 (keyboard card editing), e2e 10 (graph nodes by keyboard), e2e 16 (accessible names on all 9 pages, studio at 1024x768). No full keyboard-only journey and no screen-reader pass. |
-| ACADEMY-01 | Not built | M5. |
-| E2E-01 fresh user completes starter journey | Partly | e2e 1 to 13 walk the whole journey in order (10 of 10). No Academy lesson yet. |
-| Offline / no network | Passed | e2e 17: zero non-file requests, zero dialogs, zero console errors. |
+| A11Y-01 keyboard-only exercise | Passed (Chrome) | e2e 20: in a fresh workspace, using only Tab, Enter, arrow keys, End and typing: skip button, add a card after a selected card, set speed, run to completion, open an event, add and edit a rule condition, save v2, test it, set a disposition and a note. e2e 19: every visible control on all 11 pages has an accessible name; studio fits 1024x768. No screen-reader pass. |
+| ACADEMY-01 quiz and progress retained | Passed | m5 4 (state-based tasks, pass mark, manual tasks); e2e 14 (tasks tick from real work, hints, diagram, wrong then right quiz, manual task); e2e 16 (attempts and hints survive reload). |
+| M8 reports | Passed | m5 6 (watermark, exact sources, redaction of users and hosts in fields, raw records and case text, no script or img tags from hostile input, N/A metrics, scope errors, raw toggle); e2e 15 (case-scoped preview in a sandboxed frame, redaction toggle, export marks progress). |
+| E2E-01 fresh user completes starter journey | Partly | e2e 1 to 16 walk the whole journey in order; e2e 20 covers a fresh workspace by keyboard. The full capstone is checked by unit logic, not end to end. |
+| Performance at the 10,000-event cap | Passed (engine) | m5 7: generate and evaluate 10,000 events in under 3 s. Browser rendering and storage at that size not tested. |
+| Offline / no network | Passed | e2e 21: zero non-file requests, zero dialogs, zero console errors. |
 
 ## Not tested
 
-- Behaviour inside the claude.ai artifact viewer (storage, download prompt). Tests ran on the file in Chrome.
+- Inside the claude.ai artifact viewer (storage, the download prompt, speech voices). Tests ran on the file in Chrome.
 - Firefox, Safari, touch and pen input, screen readers.
-- Runs near the 10,000-event cap; very large evidence graphs.
-- pySigma's ATT&CK tag validator (needs network). Conversion to any SIEM backend query language.
+- Narration audio itself: headless Chrome here has no local voice, so the test checks the disabled state and its message.
+- Browser behaviour with a 10,000-event run (rendering, localStorage quota).
+- pySigma's ATT&CK tag validator (needs network). Conversion to any SIEM query language.
 
 ## Raw output
+
 ```
 ok 1 - RUN-01 same graph and seed give the same logical events and detection outcomes
 ok 2 - RUN-02 cycle is rejected with an explanation and no run
@@ -68,7 +71,7 @@ ok 15 - starter rule on training fixture shows false positives from benign looka
 ok 16 - DATA-02 valid workspace round-trips; malformed imports are rejected whole
 ok 17 - SEC-02 oversized import rejected before parsing
 ok 18 - engine source contains no dynamic code execution or network APIs
-ok 19 - M4 v1 workspace files are migrated to v2 without losing data
+ok 19 - M4/M5 v1 and v2 workspace files are migrated to v3 without losing data
 ok 20 - M4 cases must reference alerts that exist; bad evaluations rejected
 ok 21 - M4 evidence graph: run-scoped process nodes, parent chain, unobserved parent, children, trace
 ok 22 - M4 evidence graph flags a looping parent chain instead of hanging
@@ -76,6 +79,17 @@ ok 23 - M4 coverage reports counts and evidence-based states, never percentages
 ok 24 - M4 Sigma export: supported subset translates; unsupported features are flagged, not guessed
 # tests 24
 # pass 24
+# fail 0
+
+ok 1 - templates: all six blueprint scenarios validate, run deterministically and include benign lookalikes
+ok 2 - registry model emits inert event 13 records with benign and modeled writes; Sigma maps it to registry_set
+ok 3 - academy: 11 lessons with tasks, hints, 3-question quizzes, valid answers; module 11 locked with a reason
+ok 4 - academy: tasks are checked from workspace state, not clicks; lesson needs tasks and a passing quiz
+ok 5 - academy progress is validated on import
+ok 6 - report: watermark, exact sources, redaction, escaping, no scripts, N/A metrics
+ok 7 - performance: a 10,000-event scenario generates and evaluates quickly
+# tests 7
+# pass 7
 # fail 0
 
 ok 1 - Sigma exports parse and validate with pySigma
@@ -91,6 +105,7 @@ ok   numeric | condition: selection_1 and selection_2
 ok   host-guid | condition: selection_1 and selection_2 and not selection_3
 ok   dns | condition: selection_1
 ok   file | condition: selection_1
+ok   registry | condition: selection_1 and selection_2
 
 ok 1 - M0/M4 shell: every route renders, demo dataset loads, disabled items explain why
 ok 2 - UI-01 drag a card onto the canvas, connect it by dragging a port, save, reload: restored
@@ -104,12 +119,16 @@ ok 9 - DET-03 + SOC-01 alert opens the exact event and keeps the rule version pi
 ok 10 - M4 case from alerts: hypothesis, evidence graph with unobserved parent, trace highlight, timeline to telemetry
 ok 11 - M4 coverage matrix: states and counts match the engine, drill-down lists runs and recorded tests
 ok 12 - M4 Sigma export: saved version exports, unsupported draft is flagged and not translated
-ok 13 - DATA-01 reload restores rules, runs, triage and journey progress
-ok 14 - DATA-02 + SEC-01 malformed or unsafe imports change nothing; script-like text stays inert
-ok 15 - SEC-02 oversized import is rejected
-ok 16 - A11Y-01 (partial) every visible control has an accessible name; studio usable at 1024x768
-ok 17 - SEC offline: no network requests, no dialogs, no console errors during the whole session
-# tests 17
-# pass 17
+ok 13 - M5 templates and registry model: create from template, run, filter event 13, save and apply a view
+ok 14 - M5 Academy: tasks tick from workspace state, hints, diagram, quiz feedback, pass, manual task
+ok 15 - M8 Reports: case-scoped preview is watermarked, redacted, script-free; export marks progress
+ok 16 - DATA-01 reload restores rules, runs, triage and journey progress
+ok 17 - DATA-02 + SEC-01 malformed or unsafe imports change nothing; script-like text stays inert
+ok 18 - SEC-02 oversized import is rejected
+ok 19 - A11Y-01 (partial) every visible control has an accessible name; studio usable at 1024x768
+ok 20 - A11Y-01 keyboard-only journey in a fresh workspace: add a card, run, inspect, edit and save a rule, test it, triage an alert
+ok 21 - SEC offline: no network requests, no dialogs, no console errors during the whole session
+# tests 21
+# pass 21
 # fail 0
 ```

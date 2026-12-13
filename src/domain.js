@@ -5,7 +5,7 @@
   'use strict';
 
   const SCHEMA = 'purplelab.workspace';
-  const SCHEMA_VERSION = 2;
+  const SCHEMA_VERSION = 3;
   const LIMITS = {
     maxNodes: 100, maxEvents: 10000, maxEventsPerNode: 200, maxDuration: 3600,
     maxLabel: 60, maxValue: 200, maxConds: 30, maxDepth: 4, maxBackground: 500,
@@ -72,6 +72,10 @@
     dns_activity: { label: 'DNS activity model', group: 'Telemetry model', emits: true, eventId: 22, attack: null, def: { eventCount: 2, durationSec: 30 },
       desc: 'Fictional name lookups (Sysmon-like event 22) for a .invalid domain that cannot resolve anywhere.',
       expected: ['Image', 'QueryName', 'User'], notes: 'No technique mapping: a DNS lookup on its own proves nothing.' },
+    registry_observation: { label: 'Registry observation model', group: 'Telemetry model', emits: true, eventId: 13, attack: null, def: { eventCount: 4, durationSec: 40 },
+      desc: 'Prewritten, fictional registry value records (Sysmon-like event 13). Nothing touches a real registry. About half are normal updater writes.',
+      expected: ['Image', 'TargetObject', 'Details', 'User'],
+      notes: 'Compare which program wrote the value and under which key. Registry telemetry needs context before it means anything.' },
     delay: { label: 'Delay', group: 'Flow', emits: false, def: { durationSec: 30 }, desc: 'Advances the virtual clock without emitting events.' },
     checkpoint: { label: 'Detection checkpoint', group: 'Flow', emits: false, def: { durationSec: 5 }, desc: 'Marks a point where you check which alerts have fired so far. Emits no events.' },
   };
@@ -86,6 +90,8 @@
     Activity: { desc: 'Plain-language description of the modeled activity. Teaching aid, not a real Sysmon field.' },
     TargetFilename: { desc: 'File path created (event 11).' },
     QueryName: { desc: 'Name looked up (event 22). Fictional .invalid domains only.' },
+    TargetObject: { desc: 'Registry key and value name that was set (event 13). Fictional keys only.' },
+    Details: { desc: 'Data written to the registry value (event 13). Fictional text.' },
     ProcessGuid: { desc: 'Stable identifier of the process. Better than PID for correlation.' },
     ParentProcessGuid: { desc: 'Stable identifier of the parent process.' },
   };
@@ -94,6 +100,7 @@
     gt: '>', gte: '≥', lt: '<', lte: '≤',
   };
   const NUMERIC_OPS = ['gt', 'gte', 'lt', 'lte'];
+  const EVENT_TYPES = { 1: 'Process creation', 11: 'File creation', 13: 'Registry value set', 22: 'DNS query' };
   const SEVERITIES = ['informational', 'low', 'medium', 'high'];
   const DISPOSITIONS = ['new', 'needs investigation', 'benign', 'suspicious', 'insufficient evidence'];
 
@@ -236,6 +243,17 @@
         const c = ctx.chain[host];
         e = { event_id: 11, fields: { Image: c ? c.image : P.app, TargetFilename: 'C:\\Lab\\Staging\\inventory-' + (ctx.file++) + '.tmp', User: 'LAB\\trainee', Activity: 'Modeled staging of a fictional inventory file' } };
         guid = c ? c.guid : guid; parent = c ? parentGuid('docviewer') : parentGuid('docviewer'); label = 'suspicious'; break;
+      }
+      case 'registry_observation': {
+        const c = ctx.chain[host];
+        if (rnd() < 0.5) {
+          e = { event_id: 13, fields: { Image: P.updater, TargetObject: 'HKLM\\SOFTWARE\\ExampleApp\\Version', Details: 'fictional version 4.' + (ctx.file++), User: 'LAB\\svc-software', Activity: 'Updater records its version (benign)' } };
+          guid = parentGuid('updater'); parent = parentGuid('softwarecenter'); label = 'benign';
+        } else {
+          e = { event_id: 13, fields: { Image: c ? c.image : P.app, TargetObject: 'HKCU\\SOFTWARE\\ExampleLab\\Inventory\\LastRun', Details: 'fictional marker ' + (ctx.file++), User: 'LAB\\trainee', Activity: 'Modeled program records when it last ran inventory' } };
+          guid = c ? c.guid : guid; parent = parentGuid('docviewer'); label = 'suspicious';
+        }
+        break;
       }
       case 'dns_activity': {
         const c = ctx.chain[host];
@@ -381,7 +399,7 @@
     if (!isObj(rule)) return ['Rule is not an object.'];
     if (typeof rule.title !== 'string' || !rule.title.trim() || rule.title.length > 80) errs.push('Title must be 1 to 80 characters.');
     if (!SEVERITIES.includes(rule.severity)) errs.push('Pick a severity.');
-    if (!Array.isArray(rule.eventIds) || rule.eventIds.some(x => ![1, 11, 22].includes(x))) errs.push('Event scope must be 1, 11 or 22.');
+    if (!Array.isArray(rule.eventIds) || rule.eventIds.some(x => !EVENT_TYPES[x])) errs.push('Event scope must be 1, 11, 13 or 22.');
     if (!Array.isArray(rule.attack) || rule.attack.some(x => !ATTACK.techniques.some(t => t.id === x))) errs.push('ATT&CK tags must come from the catalogue.');
     if (typeof rule.description !== 'string' || rule.description.length > 500) errs.push('Description is limited to 500 characters.');
     if (typeof rule.fpNotes !== 'string' || rule.fpNotes.length > 500) errs.push('False-positive notes are limited to 500 characters.');
@@ -508,7 +526,7 @@
       if (!Array.isArray(r.events) || r.events.length > LIMITS.maxEvents) { errs.push('Run ' + (i + 1) + ' events missing or over budget.'); return; }
       const evIds = new Set();
       for (const e of r.events) {
-        if (!isObj(e) || typeof e.id !== 'string' || !isObj(e.fields) || ![1, 11, 22].includes(e.event_id) || typeof e.raw !== 'string' || e.raw.length > 20000) { errs.push('Run ' + (i + 1) + ' has a malformed event.'); return; }
+        if (!isObj(e) || typeof e.id !== 'string' || !isObj(e.fields) || !EVENT_TYPES[e.event_id] || typeof e.raw !== 'string' || e.raw.length > 20000) { errs.push('Run ' + (i + 1) + ' has a malformed event.'); return; }
         if (Object.values(e.fields).some(v => typeof v !== 'string' && typeof v !== 'number')) { errs.push('Run ' + (i + 1) + ' event fields must be text or numbers.'); return; }
         if (!['synthetic', 'replay', 'authorized_import'].includes(e.provenance)) { errs.push('Run ' + (i + 1) + ' event has unknown provenance.'); return; }
         evIds.add(e.id);
@@ -523,6 +541,7 @@
     });
     if (!isObj(ws.settings)) errs.push('Settings missing.');
     if (!errs.length) validateCasesAndEvals(ws, errs);
+    if (!errs.length) validateAcademy(ws, errs);
     return errs.slice(0, 25);
   }
   function parseWorkspace(text) {
@@ -557,6 +576,51 @@
     return { id: 'sc-beginner', title: 'Beginner: discovery model with benign lookalikes', revision: 1, seed: 42, settings: { background: 8, dropout: 10 }, nodes, edges,
       objectives: 'Watch process-creation telemetry, tell the modeled discovery chain apart from normal ExampleApp starts, and build a rule that flags only the modeled chain.' };
   }
+  // Scenario template library (blueprint section 10). Each is a ready-to-edit graph of fixed cards.
+  function templateScenario(spec) {
+    const nodes = [newNode('start', 'n-start', 40, 200)], edges = [];
+    let prev = ['n-start'], x = 250;
+    spec.steps.forEach((step, i) => {
+      const ids = (Array.isArray(step) ? step : [step]).map((st, j) => {
+        const id = 'n' + (i + 1) + (j ? String.fromCharCode(97 + j) : '');
+        const n = newNode(st.kind, id, x, 80 + j * 150 + (Array.isArray(step) ? 0 : 120), st.host || 'LAB-WS01');
+        Object.assign(n.params, st.params || {});
+        nodes.push(n);
+        prev.forEach(p => edges.push({ from: p, to: id }));
+        return id;
+      });
+      prev = ids; x += 220;
+    });
+    nodes.push(newNode('end', 'n-end', x, 200));
+    prev.forEach(p => edges.push({ from: p, to: 'n-end' }));
+    return { id: spec.id, title: spec.title, revision: 1, seed: spec.seed, settings: spec.settings, nodes, edges, objectives: spec.objectives };
+  }
+  const TEMPLATES = [
+    { id: 'tpl-process-tree', title: 'Process tree basics', seed: 7, settings: { background: 6, dropout: 0 },
+      objectives: 'Follow parent and child processes. Find the processes whose parent never appears in the telemetry.',
+      steps: [{ kind: 'benign_activity', params: { label: 'Normal desktop activity', eventCount: 5 } }, { kind: 'interpreter_model', params: { eventCount: 1 } }, { kind: 'discovery_process', params: { eventCount: 2 } }] },
+    { id: 'sc-beginner', title: 'Beginner: discovery model with benign lookalikes', builtin: true,
+      objectives: 'Tell the modeled discovery chain apart from normal ExampleApp starts, and build a rule that flags only the chain.' },
+    { id: 'tpl-file', title: 'File activity model', seed: 11, settings: { background: 20, dropout: 5 },
+      objectives: 'Compare modeled staging files with the updater\u2019s cache files and write a field-based file rule.',
+      steps: [{ kind: 'discovery_sysinfo', params: { eventCount: 1 } }, { kind: 'file_activity', params: { eventCount: 5, durationSec: 60 } }, { kind: 'benign_activity', params: { eventCount: 4 } }] },
+    { id: 'tpl-dns', title: 'DNS activity model', seed: 22, settings: { background: 24, dropout: 5 },
+      objectives: 'Test a DNS rule against the updater\u2019s normal lookups. Every name ends in .invalid and resolves nowhere.',
+      steps: [{ kind: 'discovery_sysinfo', params: { eventCount: 1 } }, { kind: 'dns_activity', params: { eventCount: 4, durationSec: 60 } }] },
+    { id: 'tpl-registry', title: 'Registry observation model', seed: 13, settings: { background: 8, dropout: 0 },
+      objectives: 'Triage prewritten registry records. Decide which writes need context before they mean anything. No registry is changed.',
+      steps: [{ kind: 'benign_activity', params: { eventCount: 3 } }, { kind: 'discovery_sysinfo', params: { eventCount: 1 } }, { kind: 'registry_observation', params: { eventCount: 8, durationSec: 60 } }] },
+    { id: 'tpl-multistage', title: 'Multi-stage SOC exercise', seed: 99, settings: { background: 40, dropout: 20 },
+      objectives: 'Several hosts, several stages and missing telemetry. Write more than one rule, group alerts into a case, and report what stayed inconclusive.',
+      steps: [{ kind: 'benign_activity', params: { label: 'Start of day', eventCount: 6 } },
+        [{ kind: 'discovery_sysinfo', params: { eventCount: 2 } }, { kind: 'interpreter_model', host: 'LAB-WS02', params: { eventCount: 1 } }],
+        [{ kind: 'discovery_process', params: { eventCount: 2 } }, { kind: 'discovery_files', host: 'LAB-WS02', params: { eventCount: 2 } }],
+        [{ kind: 'file_activity', params: { eventCount: 3 } }, { kind: 'dns_activity', host: 'LAB-WS02', params: { eventCount: 3 } }, { kind: 'registry_observation', host: 'LAB-SRV01', params: { eventCount: 4 } }],
+        { kind: 'checkpoint' }] },
+  ];
+  function templates() { return TEMPLATES.map(t => ({ id: t.id, title: t.title, objectives: t.objectives })); }
+  function fromTemplate(id) { const t = TEMPLATES.find(x => x.id === id); if (!t) throw new PLError(['Unknown template.']); return t.builtin ? beginnerScenario() : templateScenario(t); }
+
   // Labeled evaluation fixtures, generated from the built-in template with fixed seeds (not from the user's edits).
   function fixtures() {
     const base = beginnerScenario();
@@ -583,11 +647,11 @@
   // Non-destructive upgrade of older workspace files. Returns a new object; never deletes data.
   function migrateWorkspace(obj) {
     if (!isObj(obj) || obj.schema !== SCHEMA) return { ws: obj, migrated: false };
-    if (obj.schemaVersion === 1) {
-      const ws = Object.assign({}, obj, { schemaVersion: 2, cases: [], evaluations: [] });
-      return { ws, migrated: true, from: 1 };
-    }
-    return { ws: obj, migrated: false };
+    const from = obj.schemaVersion;
+    let ws = obj;
+    if (ws.schemaVersion === 1) ws = Object.assign({}, ws, { schemaVersion: 2, cases: [], evaluations: [] });
+    if (ws.schemaVersion === 2) ws = Object.assign({}, ws, { schemaVersion: 3, academy: { lessons: {} } });
+    return ws === obj ? { ws: obj, migrated: false } : { ws, migrated: true, from };
   }
 
   function validateCasesAndEvals(ws, errs) {
@@ -610,6 +674,22 @@
         ['tp', 'fp', 'tn', 'fn', 'incPos', 'incNeg', 'n'].some(k => !Number.isInteger(e[k]) || e[k] < 0) || !Array.isArray(e.attack) || e.attack.some(a => typeof a !== 'string'))
         errs.push('Evaluation ' + (i + 1) + ' is malformed.');
     });
+  }
+
+  function validateAcademy(ws, errs) {
+    const a = ws.academy;
+    if (!isObj(a) || !isObj(a.lessons)) { errs.push('Academy progress missing.'); return; }
+    const keys = Object.keys(a.lessons);
+    if (keys.length > 50) { errs.push('Too many lesson records.'); return; }
+    for (const k of keys) {
+      const l = a.lessons[k];
+      if (!/^[a-z0-9-]{1,40}$/.test(k) || !isObj(l)) { errs.push('Lesson record "' + clip(k, 30) + '" is malformed.'); continue; }
+      if (!Array.isArray(l.manual) || l.manual.some(x => typeof x !== 'string' || x.length > 40) || l.manual.length > 30) errs.push('Lesson ' + clip(k, 30) + ' manual-completion list is malformed.');
+      if (!Array.isArray(l.quizAttempts) || l.quizAttempts.length > 200 || l.quizAttempts.some(q => !isObj(q) || !Number.isInteger(q.score) || !Number.isInteger(q.total) || q.score < 0 || q.score > q.total)) errs.push('Lesson ' + clip(k, 30) + ' quiz attempts are malformed.');
+      if (!Number.isInteger(l.hints || 0) || (l.hints || 0) < 0) errs.push('Lesson ' + clip(k, 30) + ' hint count is malformed.');
+    }
+    const views = isObj(ws.settings) && ws.settings.savedViews;
+    if (views !== undefined && (!Array.isArray(views) || views.length > 30 || views.some(v => !isObj(v) || typeof v.name !== 'string' || v.name.length > 60 || !isObj(v.filters)))) errs.push('Saved telemetry views are malformed.');
   }
 
   // Process graph for a set of alerted events. Keys are run-scoped: the same GUID in two runs is two processes.
@@ -703,8 +783,8 @@
   }
 
   // ---- Sigma subset export. Only what maps cleanly; everything else is reported, not guessed. ----
-  const SIGMA_LOGSOURCE = { 1: 'process_creation', 11: 'file_event', 22: 'dns_query' };
-  const SIGMA_FIELD = { Image: 'Image', ParentImage: 'ParentImage', User: 'User', IntegrityLevel: 'IntegrityLevel', TargetFilename: 'TargetFilename', QueryName: 'QueryName', ProcessGuid: 'ProcessGuid', ParentProcessGuid: 'ParentProcessGuid', Host: 'Computer' };
+  const SIGMA_LOGSOURCE = { 1: 'process_creation', 11: 'file_event', 13: 'registry_set', 22: 'dns_query' };
+  const SIGMA_FIELD = { Image: 'Image', ParentImage: 'ParentImage', User: 'User', IntegrityLevel: 'IntegrityLevel', TargetFilename: 'TargetFilename', QueryName: 'QueryName', TargetObject: 'TargetObject', Details: 'Details', ProcessGuid: 'ProcessGuid', ParentProcessGuid: 'ParentProcessGuid', Host: 'Computer' };
   const SIGMA_MOD = { equals: '', contains: '|contains', startswith: '|startswith', endswith: '|endswith', exists: '|exists', gt: '|gt', gte: '|gte', lt: '|lt', lte: '|lte' };
   const SIGMA_LEVEL = { informational: 'informational', low: 'low', medium: 'medium', high: 'high' };
   function fnv(str, seed) { let h = seed >>> 0; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h >>> 0; }
@@ -767,6 +847,6 @@
   const api = { SCHEMA, SCHEMA_VERSION, LIMITS, HOSTS, HOST_IDS, ATTACK, KINDS, FIELDS, OPERATORS, NUMERIC_OPS, SEVERITIES, DISPOSITIONS, VIRTUAL_START,
     PLError, mulberry32, newNode, validateScenario, generateRun, evaluateRule, evalCond, and3, or3, not3, validateRule, describeLogic, metrics, Runner,
     validateWorkspace, parseWorkspace, starterRuleDraft, beginnerScenario, fixtures, T, F, U,
-    CASE_STATUS, COVERAGE_STATES, migrateWorkspace, evidenceGraph, traceSet, coverage, toSigma, sigmaLiteral, stableUuid };
+    CASE_STATUS, COVERAGE_STATES, EVENT_TYPES, templates, fromTemplate, migrateWorkspace, evidenceGraph, traceSet, coverage, toSigma, sigmaLiteral, stableUuid };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PL = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

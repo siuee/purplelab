@@ -12,4 +12,5 @@ add('numeric', r => r.root.children.push(C('IntegrityLevel', 'gte', '3')));
 add('host-guid', r => { r.root.children.push(C('Host', 'equals', 'LAB-WS01'), C('ParentProcessGuid', 'exists', '', { negate: true })); });
 add('dns', r => { r.eventIds = [22]; r.attack = []; r.root.children = [C('QueryName', 'endswith', '.invalid')]; });
 add('file', r => { r.eventIds = [11]; r.attack = ['T1074']; r.root.children = [C('TargetFilename', 'contains', '\\Staging\\')]; });
+add('registry', r => { r.eventIds = [13]; r.attack = []; r.root.children = [C('TargetObject', 'contains', '\\ExampleLab\\Inventory'), C('Details', 'startswith', 'fictional')]; });
 require('fs').writeFileSync(process.argv[2], JSON.stringify(cases));

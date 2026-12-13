@@ -35,7 +35,7 @@ function toast(msg, kind) {
   const d = h('div', { class: kind || '' }, msg), box = $('#toast');
   box.append(d);
   while (box.children.length > 3) box.firstChild.remove();
-  setTimeout(() => d.remove(), kind === 'e' ? 7000 : 4500);
+  setTimeout(() => d.remove(), kind === 'e' ? 7000 : 3500);
 }
 function confirmBox(title, body, okText, danger) {
   return new Promise(res => {
@@ -56,7 +56,7 @@ function freshWorkspace() {
   const sc = PL.beginnerScenario(), d = PL.starterRuleDraft();
   return { schema: PL.SCHEMA, schemaVersion: PL.SCHEMA_VERSION, createdAt: nowISO(), scenarios: [sc],
     rules: [{ id: 'rule-starter', enabled: true, draft: clone(d), versions: [{ version: 1, savedAt: nowISO(), rule: clone(d) }] }],
-    runs: [], cases: [], evaluations: [], settings: { reducedMotion: 'system', speed: 20 }, progress: {}, activeScenarioId: sc.id };
+    runs: [], cases: [], evaluations: [], academy: { lessons: {} }, settings: { reducedMotion: 'system', speed: 20, savedViews: [] }, progress: {}, activeScenarioId: sc.id };
 }
 function loadWorkspace() {
   let text = null;
@@ -118,9 +118,11 @@ const PAGES = [
   { id: 'cases', ic: 'C', t: 'SOC cases' },
   { id: 'coverage', ic: 'V', t: 'Coverage' },
   { id: 'attack', ic: 'M', t: 'ATT&CK subset' },
+  { id: 'academy', ic: 'L', t: 'Academy' },
+  { id: 'reports', ic: 'R', t: 'Reports' },
   { id: 'workspace', ic: 'W', t: 'Settings & backup' },
 ];
-const LATER = [['Lab manager', 'M7'], ['Academy', 'M5'], ['Reports', 'M8']];
+const LATER = [['Lab manager', 'M7']];
 function renderNav() {
   fill($('#nav'), PAGES.map(p => h('button', { 'aria-current': ui.page === p.id ? 'page' : null, onclick: () => go(p.id), title: p.t },
     h('span', { class: 'ic', 'aria-hidden': 'true' }, p.ic), h('span', { class: 'tx' }, p.t))),
@@ -129,16 +131,19 @@ function renderNav() {
       h('span', { class: 'ic', 'aria-hidden': 'true' }, '·'), h('span', { class: 'tx' }, t, h('small', null, 'Not built yet · planned ' + m)))));
 }
 function go(id) { location.hash = id; }
+function focusHeading() { const h1 = document.querySelector('#p-' + ui.page + ' h1'); if (h1) { h1.tabIndex = -1; h1.focus({ preventScroll: true }); } }
 function route() {
   const id = (location.hash || '#home').slice(1);
   ui.page = PAGES.some(p => p.id === id) ? id : 'home';
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.id === 'p-' + ui.page));
   renderNav();
+  if (ui.page !== 'academy') stopNarration();
   render();
   if (ui.page === 'studio') progress('visitedStudio');
+  focusHeading();
 }
 function render() {
-  ({ home: renderHome, studio: renderStudio, telemetry: renderTelemetry, detection: renderDetection, alerts: renderAlerts, cases: renderCases, coverage: renderCoverage, attack: renderAttack, workspace: renderWorkspace })[ui.page]();
+  ({ home: renderHome, studio: renderStudio, telemetry: renderTelemetry, detection: renderDetection, alerts: renderAlerts, cases: renderCases, coverage: renderCoverage, attack: renderAttack, academy: renderAcademy, reports: renderReports, workspace: renderWorkspace })[ui.page]();
 }
 
 // ---------- home ----------
@@ -171,6 +176,7 @@ function renderHome() {
         h('div', { class: 'row', style: 'margin-top:14px' },
           h('button', { class: 'pri', onclick: () => { ws.activeScenarioId = (ws.scenarios.find(s => s.id === 'sc-beginner') || ws.scenarios[0]).id; go('studio'); } }, 'Start the guided exercise'),
           h('button', { onclick: () => go(j.find(x => !x[1]) ? j.find(x => !x[1])[2] : 'detection') }, 'Resume where I left off'),
+          h('button', { onclick: () => go('academy') }, 'Open the Academy'),
           h('button', { class: 'warn', onclick: resetDemo }, 'Reset demo'))),
       h('div', { class: 'pane' },
         h('h2', null, 'Beginner journey · ' + done + ' of ' + j.length + ' done'),
@@ -319,7 +325,7 @@ function buildStudio(root) {
     h('div', { class: 'sbar' },
       h('label', { for: 'scsel' }, 'Scenario'), h('select', { id: 'scsel', onchange: e => { stopLive(true); ws.activeScenarioId = e.target.value; ui.sel = null; undo.past = []; undo.future = []; ui.valid = null; save(); renderStudio(); } }),
       h('span', { id: 'screv', class: 'tag' }),
-      h('button', { onclick: newScenario }, 'New'), h('button', { onclick: dupScenario }, 'Duplicate'), h('button', { class: 'warn', onclick: delScenario }, 'Delete'),
+      h('h1', { class: 'sr' }, 'Scenario Studio'), h('button', { onclick: newScenario }, 'New'), h('select', { id: 'tplsel', 'aria-label': 'Scenario template' }, PL.templates().map(t => opt(t.id, t.title))), h('button', { id: 'tplB', onclick: fromTemplate, title: 'Create a new scenario from the chosen template' }, 'From template'), h('button', { onclick: dupScenario }, 'Duplicate'), h('button', { class: 'warn', onclick: delScenario }, 'Delete'),
       h('span', { class: 'mut' }, '|'),
       h('button', { id: 'undoB', onclick: doUndo, title: 'Ctrl+Z' }, 'Undo'), h('button', { id: 'redoB', onclick: doRedo, title: 'Ctrl+Y' }, 'Redo'),
       h('button', { onclick: () => zoomBy(-0.1), 'aria-label': 'Zoom out' }, '−'), h('span', { id: 'zoomL', class: 'mono small' }), h('button', { onclick: () => zoomBy(0.1), 'aria-label': 'Zoom in' }, '+'),
@@ -330,7 +336,7 @@ function buildStudio(root) {
     h('div', { class: 'studio' },
       h('aside', { class: 'palette', 'aria-label': 'Card palette' },
         h('h3', null, 'Cards'),
-        h('p', { class: 'small mut' }, 'Drag a card onto the canvas, or press Add to insert it after the selected card.'),
+        h('p', { class: 'small mut' }, 'Drag a card onto the canvas, or press Add to insert it after the selected card (click a card, or Tab to it and press Enter).'),
         Object.entries(groups).map(([g, items]) => [h('div', { class: 'pal-g' }, g), items.map(([k, d]) => h('div', { class: 'pal-item', draggable: 'true', 'data-kind': k, title: d.desc,
           ondragstart: e => { e.dataTransfer.setData('text/plain', k); e.dataTransfer.effectAllowed = 'copy'; } },
           h('span', null, d.label, d.attack ? h('span', { class: 'mut mono' }, ' ' + d.attack) : null),
@@ -378,7 +384,7 @@ function renderCanvas() {
     const meta = k.emits ? n.params.host + ' · ' + n.params.eventCount + ' ev · ' + n.params.durationSec + 's' : (n.kind === 'start' || n.kind === 'end' ? '' : n.params.durationSec + 's');
     const el = h('div', { class: 'node' + (ui.sel === n.id ? ' sel' : '') + (active === n.id ? ' active' : '') + (ui.connectFrom === n.id ? ' src' : ''),
       'data-id': n.id, 'data-g': k.group, tabindex: '0', role: 'group',
-      'aria-label': n.params.label + ', ' + k.label + (active === n.id ? ', running now' : '') + '. Arrow keys move, Delete removes, C connects, Ctrl+D duplicates.',
+      'aria-label': n.params.label + ', ' + k.label + (active === n.id ? ', running now' : '') + '. Enter selects, arrow keys move, Delete removes, C connects, Ctrl+D duplicates.',
       style: 'left:' + n.x + 'px;top:' + n.y + 'px' },
       h('div', { class: 'k' }, k.group + (k.attack ? ' · ' + k.attack : '') + (active === n.id ? ' · running' : '')),
       h('div', { class: 'l' }, n.params.label),
@@ -388,7 +394,7 @@ function renderCanvas() {
         onclick: e => { e.stopPropagation(); } , onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); beginConnectMode(n.id); } } }) : null);
     el.addEventListener('pointerdown', e => startDrag(e, n.id));
     el.addEventListener('keydown', e => nodeKey(e, n.id));
-    el.addEventListener('focus', () => { if (ui.sel !== n.id) { ui.sel = n.id; document.querySelectorAll('.node.sel').forEach(x => x.classList.remove('sel')); el.classList.add('sel'); renderInspector(); } });
+
     return el;
   }));
   drawEdges();
@@ -449,6 +455,7 @@ function nodeKey(e, id) {
     const f = document.querySelector('.node[data-id="' + id + '"]'); if (f) f.focus({ preventScroll: false });
   } else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeNode(id); const s = $('#canvas .node'); if (s) s.focus(); }
   else if (e.key === 'Enter' && ui.connectFrom && ui.connectFrom !== id) { e.preventDefault(); tryConnect(ui.connectFrom, id); }
+  else if ((e.key === 'Enter' || e.key === ' ') && !ui.connectFrom) { e.preventDefault(); ui.sel = id; document.querySelectorAll('.node.sel').forEach(x => x.classList.remove('sel')); e.currentTarget.classList.add('sel'); renderInspector(); toast('Selected "' + n.params.label + '". Palette Add buttons insert after it.'); }
   else if (e.key.toLowerCase() === 'c' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); beginConnectMode(id); }
   else if (e.key.toLowerCase() === 'd' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); duplicateNode(id); }
 }
@@ -476,7 +483,7 @@ function renderInspector() {
       numInput('scbg', 'Benign background events', sc.settings.background || 0, 0, PL.LIMITS.maxBackground, v => mutate(s => { s.settings.background = v; })),
       numInput('scdrop', 'Telemetry dropout % (fields go missing)', sc.settings.dropout || 0, 0, PL.LIMITS.maxDropout, v => mutate(s => { s.settings.dropout = v; })),
       h('p', { class: 'small mut' }, sc.nodes.length + ' cards · ' + sc.edges.length + ' connections · ' + budget + ' of ' + PL.LIMITS.maxEvents + ' events budgeted'),
-      h('p', { class: 'small mut' }, 'Select a card to edit it. Keyboard: Tab to a card, arrows move it, C starts a connection, Delete removes, Ctrl+D duplicates, Ctrl+Z undoes.'),
+      h('p', { class: 'small mut' }, 'Select a card to edit it. Keyboard: Tab to a card and press Enter to select it; arrows move it, C starts a connection, Delete removes, Ctrl+D duplicates, Ctrl+Z undoes.'),
       valBox(v));
     return;
   }
@@ -681,7 +688,7 @@ function eventDetail(run, ev, opts) {
   opts = opts || {};
   const node = run.scenarioSnapshot ? run.scenarioSnapshot.nodes.find(n => n.id === ev.node_id) : null;
   const kind = node ? PL.KINDS[node.kind] : null;
-  const expected = kind && kind.expected ? kind.expected : ev.event_id === 1 ? PL.KINDS.benign_activity.expected : ev.event_id === 11 ? PL.KINDS.file_activity.expected : PL.KINDS.dns_activity.expected;
+  const expected = kind && kind.expected ? kind.expected : ev.event_id === 1 ? PL.KINDS.benign_activity.expected : ev.event_id === 11 ? PL.KINDS.file_activity.expected : ev.event_id === 13 ? PL.KINDS.registry_observation.expected : PL.KINDS.dns_activity.expected;
   const keys = Array.from(new Set(['EventID', 'Host', ...expected, ...Object.keys(ev.fields), 'ProcessGuid', 'ParentProcessGuid']));
   const valOf = k => k === 'EventID' ? ev.event_id : k === 'Host' ? ev.host : k === 'ProcessGuid' ? ev.process_guid : k === 'ParentProcessGuid' ? ev.parent_guid : ev.fields[k];
   return h('div', null,
@@ -723,12 +730,13 @@ function renderTelemetry() {
       h('span', { class: 'tag' }, run.status + ' · ' + run.events.length + ' of ' + run.planned + ' events')),
     h('div', { class: 'row', style: 'margin-bottom:10px' },
       h('input', { id: 'tq', type: 'search', placeholder: 'Search field values', 'aria-label': 'Search field values', value: t.q, oninput: e => { t.q = e.target.value; renderTelemetry(); } }),
-      h('select', { id: 'teid', 'aria-label': 'Event type', onchange: e => { t.eid = e.target.value; renderTelemetry(); } }, opt('', 'All event types', !t.eid), opt('1', '1 · Process creation', t.eid === '1'), opt('11', '11 · File creation', t.eid === '11'), opt('22', '22 · DNS query', t.eid === '22')),
+      h('select', { id: 'teid', 'aria-label': 'Event type', onchange: e => { t.eid = e.target.value; renderTelemetry(); } }, opt('', 'All event types', !t.eid), opt('1', '1 · Process creation', t.eid === '1'), opt('11', '11 · File creation', t.eid === '11'), opt('13', '13 · Registry value set', t.eid === '13'), opt('22', '22 · DNS query', t.eid === '22')),
       h('select', { id: 'thost', 'aria-label': 'Host', onchange: e => { t.host = e.target.value; renderTelemetry(); } }, opt('', 'All hosts', !t.host), PL.HOST_IDS.map(x => opt(x, x, t.host === x))),
       h('select', { id: 'tnode', 'aria-label': 'Scenario card', onchange: e => { t.node = e.target.value; renderTelemetry(); } }, opt('', 'All cards', !t.node), opt('_bg', 'Background traffic', t.node === '_bg'), nodes.map(n => opt(n.id, n.params.label, t.node === n.id))),
       h('button', { id: 'tfreeze', 'aria-pressed': String(!!(t.frozen && t.frozen.runId === run.id)), onclick: () => { t.frozen = t.frozen && t.frozen.runId === run.id ? null : { runId: run.id, n: run.events.length }; renderTelemetry(); } }, t.frozen && t.frozen.runId === run.id ? 'Resume view' : 'Pause view'),
-      h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'tlabels', checked: t.labels, onchange: e => { t.labels = e.target.checked; renderTelemetry(); } }), 'Show training labels'),
+      h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'tlabels', checked: t.labels, onchange: e => { t.labels = e.target.checked; if (t.labels) progress('showedLabels'); renderTelemetry(); } }), 'Show training labels'),
       h('button', { onclick: () => exportJSON('purplelab-events-' + run.id + '.json', { schema: 'purplelab.events', schemaVersion: 1, provenance: 'synthetic', run: run.id, events: evs.map(e => ({ ...e })) }) }, 'Export view')),
+    viewsRow(),
     hidden ? h('p', { class: 'unk small' }, 'View paused: ' + hidden + ' newer events are hidden. Press Resume view to show them.') : null,
     h('div', { class: 'split' },
       h('div', { class: 'tbl' }, h('table', { class: 'stack' },
@@ -737,7 +745,7 @@ function renderTelemetry() {
           const node = run.scenarioSnapshot && run.scenarioSnapshot.nodes.find(n => n.id === e.node_id);
           return h('tr', { tabindex: '0', class: e.id === t.selEvent ? 'sel' : '', 'data-eid': e.id, onclick: () => pickEvent(e), onkeydown: k => rowKey(k, e, shown, pickEvent) },
             h('td', { class: 'mono' }, e.seq), h('td', { class: 'mono' }, vtime(e.timestamp)), h('td', { class: 'mono' }, e.host), h('td', { class: 'mono' }, e.event_id),
-            h('td', { class: 'mono' }, e.fields.TargetFilename || e.fields.QueryName || e.fields.Image || '? unknown', e.warnings.length ? h('span', { class: 'unk' }, ' ⚠ missing field') : null),
+            h('td', { class: 'mono' }, e.fields.TargetFilename || e.fields.QueryName || e.fields.TargetObject || e.fields.Image || '? unknown', e.warnings.length ? h('span', { class: 'unk' }, ' ⚠ missing field') : null),
             h('td', null, node ? node.params.label : h('span', { class: 'mut' }, 'background')),
             t.labels ? h('td', { class: run.labels[e.id] === 'suspicious' ? 'err' : 'ok' }, run.labels[e.id] || '') : null);
         }))),
@@ -745,7 +753,7 @@ function renderTelemetry() {
         evs.length > 500 ? h('p', { class: 'mut small', style: 'padding:10px' }, 'Showing the first 500 of ' + evs.length + ' matching events. Narrow the filters to see more.') : null),
       h('div', { class: 'pane sticky' }, sel ? [h('h2', null, 'Event ' + sel.seq + ' · ID ' + sel.event_id), eventDetail(run, sel, { labels: t.labels, onPick: pickEvent })] : h('p', { class: 'mut' }, 'Select an event to inspect its normalized fields, provenance, lineage and raw record.'))));
   if (active) { const a = document.getElementById(active); if (a) { a.focus(); if (a.setSelectionRange && a.type === 'search') a.setSelectionRange(a.value.length, a.value.length); } }
-  function pickEvent(e) { t.selEvent = e.id; progress('inspectedEvent'); renderTelemetry(); const r = document.querySelector('tr[data-eid="' + e.id + '"]'); if (r) r.focus({ preventScroll: false }); }
+  function pickEvent(e) { t.selEvent = e.id; progress('inspectedEvent'); if (lineage(run, e).unknown) progress('sawUnknownParent'); renderTelemetry(); const r = document.querySelector('tr[data-eid="' + e.id + '"]'); if (r) r.focus({ preventScroll: false }); }
 }
 function rowKey(k, e, list, pick) {
   if (k.key === 'Enter' || k.key === ' ') { k.preventDefault(); pick(e); }
@@ -789,7 +797,7 @@ function renderDetection() {
         h('div', { class: 'fld' }, h('label', { for: 'rdesc' }, 'Description'), h('textarea', { id: 'rdesc', rows: '2', maxlength: '500', oninput: e => editDraft(x => { x.description = e.target.value; }) }, dr.description)),
         h('div', { class: 'row' },
           h('div', { class: 'fld' }, h('label', { for: 'rsev' }, 'Severity'), h('select', { id: 'rsev', onchange: e => editDraft(x => { x.severity = e.target.value; }) }, PL.SEVERITIES.map(s => opt(s, s, s === dr.severity)))),
-          h('fieldset', { class: 'fld', style: 'border:0;padding:0;margin:0 0 8px' }, h('legend', { class: 'small mut' }, 'Event scope'), h('div', { class: 'row' }, [[1, 'Process (1)'], [11, 'File (11)'], [22, 'DNS (22)']].map(([id, t]) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: dr.eventIds.includes(id), onchange: e => editDraft(x => { x.eventIds = e.target.checked ? [...new Set([...x.eventIds, id])].sort((a, b) => a - b) : x.eventIds.filter(y => y !== id); }) }), t))))),
+          h('fieldset', { class: 'fld', style: 'border:0;padding:0;margin:0 0 8px' }, h('legend', { class: 'small mut' }, 'Event scope'), h('div', { class: 'row' }, [[1, 'Process (1)'], [11, 'File (11)'], [13, 'Registry (13)'], [22, 'DNS (22)']].map(([id, t]) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: dr.eventIds.includes(id), onchange: e => editDraft(x => { x.eventIds = e.target.checked ? [...new Set([...x.eventIds, id])].sort((a, b) => a - b) : x.eventIds.filter(y => y !== id); }) }), t))))),
         h('fieldset', { class: 'fld', style: 'border:0;padding:0;margin:0 0 8px' }, h('legend', { class: 'small mut' }, 'ATT&CK tags'), h('div', { class: 'row' }, PL.ATTACK.techniques.map(t => h('label', { class: 'chk', title: t.name }, h('input', { type: 'checkbox', checked: dr.attack.includes(t.id), onchange: e => editDraft(x => { x.attack = e.target.checked ? [...new Set([...x.attack, t.id])] : x.attack.filter(y => y !== t.id); }) }), t.id)))),
         h('h3', { class: 'sec' }, 'Logic'),
         h('p', { class: 'small mut' }, 'A missing field makes a condition unknown, not false. AND is false if any part is false, otherwise unknown if any part is unknown. OR is true if any part is true, otherwise unknown if any part is unknown. NOT keeps unknown as unknown. "exists" is always true or false.'),
@@ -1123,7 +1131,7 @@ function renderCases() {
       h('div', { class: 'pane' }, h('h2', null, 'Timeline'), h('p', { class: 'small mut' }, 'Events of the processes above, in virtual time. Order in time is context, not proof of cause.'),
         timeline.length ? h('table', null, h('thead', null, h('tr', null, ['Run', 'Virtual time', 'Host', 'ID', 'Program / target', ''].map(x => h('th', null, x)))), h('tbody', null, timeline.map(({ run, e }) =>
           h('tr', { class: alerted.has(run.id + '|' + e.id) ? 'sel' : '' }, h('td', { class: 'mono' }, run.id.slice(-6)), h('td', { class: 'mono' }, vtime(e.timestamp)), h('td', { class: 'mono' }, e.host), h('td', { class: 'mono' }, e.event_id),
-            h('td', { class: 'mono' }, (alerted.has(run.id + '|' + e.id) ? '▲ ' : '') + (e.fields.TargetFilename || e.fields.QueryName || e.fields.Image || '? unknown')), h('td', null, h('button', { class: 'sm', onclick: () => openEv(run, e) }, 'Open')))))) : h('p', { class: 'small mut' }, 'Nothing yet.')));
+            h('td', { class: 'mono' }, (alerted.has(run.id + '|' + e.id) ? '▲ ' : '') + (e.fields.TargetFilename || e.fields.QueryName || e.fields.TargetObject || e.fields.Image || '? unknown')), h('td', null, h('button', { class: 'sm', onclick: () => openEv(run, e) }, 'Open')))))) : h('p', { class: 'small mut' }, 'Nothing yet.')));
   }
   fill(root,
     h('div', { class: 'row', style: 'margin-bottom:10px' }, h('h1', { style: 'margin:0 12px 0 0' }, 'SOC cases'), h('button', { class: 'pri', onclick: () => { const c2 = newCase(null); if (c2) { u.sel = c2.id; u.node = null; renderCases(); $('#ctitle').focus(); } } }, 'New case')),
@@ -1170,6 +1178,165 @@ function renderCoverage() {
   if (keep) { const k = document.querySelector('[data-tid="' + keep + '"]'); if (k) k.focus(); }
 }
 
+// ---------- scenario templates ----------
+function fromTemplate() {
+  if (ws.scenarios.length >= PL.LIMITS.maxScenarios) return toast('Scenario limit reached. Delete one first.', 'w');
+  stopLive(true);
+  const id = $('#tplsel').value, sc = PL.fromTemplate(id);
+  sc.id = uid('sc'); sc.revision = 0; sc.dirty = true;
+  ws.scenarios.push(sc); ws.activeScenarioId = sc.id; ui.sel = null; undo.past = []; undo.future = []; ui.valid = null; save(); renderStudio();
+  toast('New scenario from template: ' + sc.title + '. ' + (sc.objectives || ''));
+}
+
+// ---------- saved telemetry views ----------
+function viewsRow() {
+  const t = ui.tel, views = ws.settings.savedViews || (ws.settings.savedViews = []);
+  const filters = { q: t.q, eid: t.eid, host: t.host, node: t.node };
+  return h('div', { class: 'row', style: 'margin-bottom:10px' },
+    h('label', { for: 'vsel' }, 'Saved views'),
+    h('select', { id: 'vsel' }, views.length ? views.map((v, i) => opt(String(i), v.name)) : opt('', 'none yet')),
+    h('button', { class: 'sm', disabled: !views.length, onclick: () => { const v = views[Number($('#vsel').value)]; if (!v) return; Object.assign(t, { q: '', eid: '', host: '', node: '' }, v.filters); renderTelemetry(); toast('Applied view "' + v.name + '".'); } }, 'Apply'),
+    h('button', { class: 'sm warn', disabled: !views.length, onclick: () => { const i = Number($('#vsel').value); const v = views[i]; if (!v) return; views.splice(i, 1); save(); renderTelemetry(); toast('Deleted view "' + v.name + '".'); } }, 'Delete'),
+    h('input', { id: 'vname', placeholder: 'Name for current filters', 'aria-label': 'Name for a new saved view', maxlength: '60' }),
+    h('button', { class: 'sm', id: 'vsave', onclick: () => {
+      const name = $('#vname').value.trim();
+      if (!Object.values(filters).some(Boolean)) return toast('Pick at least one filter before saving a view.', 'w');
+      if (!name) return toast('Give the view a name.', 'w');
+      if (views.length >= 30) return toast('View limit reached. Delete one first.', 'w');
+      views.push({ name, filters }); save(); renderTelemetry(); toast('Saved view "' + name + '".');
+    } }, 'Save view'));
+}
+
+// ---------- Academy ----------
+const LESSON_PAGE = { 'safe-scope': 'studio', 'attack-basics': 'attack', 'sysmon-process': 'telemetry', 'build-replay': 'studio', 'filtering': 'telemetry', 'visual-rules': 'detection',
+  'false-positives': 'detection', 'investigate': 'cases', 'missing-telemetry': 'studio', 'coverage-report': 'reports', 'capstone': 'studio' };
+const narr = { playing: false, para: -1, rate: 1, step: 0, timer: null };
+function lessonRec(id) { const L = ws.academy.lessons; return L[id] || (L[id] = { manual: [], quizAttempts: [], hints: 0, updatedAt: nowISO() }); }
+function localVoice() {
+  try { if (!('speechSynthesis' in window)) return null; return speechSynthesis.getVoices().find(v => v.localService && /^en/i.test(v.lang)) || speechSynthesis.getVoices().find(v => v.localService) || null; } catch (e) { return null; }
+}
+function stopNarration() { narr.playing = false; narr.para = -1; try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) { /* ignore */ } clearInterval(narr.timer); narr.timer = null; }
+function speakFrom(lesson, i) {
+  const v = localVoice();
+  if (!v || i >= lesson.concept.length) { stopNarration(); markPara(); return; }
+  narr.playing = true; narr.para = i; markPara();
+  const u = new SpeechSynthesisUtterance(lesson.concept[i]);
+  u.voice = v; u.rate = narr.rate;
+  u.onend = () => { if (narr.playing && narr.para === i) speakFrom(lesson, i + 1); };
+  u.onerror = () => { stopNarration(); markPara(); };
+  speechSynthesis.speak(u);
+}
+function markPara() { document.querySelectorAll('.transcript p').forEach((p, i) => p.classList.toggle('reading', i === narr.para)); const b = $('#narrB'); if (b) b.textContent = narr.playing ? 'Stop narration' : 'Play narration'; }
+function renderAcademy() {
+  const root = $('#p-academy'), A = globalThis.PLAcademy;
+  const selId = ui.ac && A.LESSONS.some(l => l.id === ui.ac.sel) ? ui.ac.sel : A.LESSONS[0].id;
+  ui.ac = Object.assign({ sel: selId, answers: {}, graded: null }, ui.ac, { sel: selId });
+  const lesson = A.LESSONS.find(l => l.id === selId), st = A.lessonState(ws, lesson), rec = lessonRec(lesson.id);
+  const states = A.LESSONS.map(l => [l, A.lessonState(ws, l)]);
+  const doneCount = states.filter(x => x[1].done).length;
+  const keep = document.activeElement && document.activeElement.id;
+  const voice = localVoice();
+  const step = Math.min(narr.step, lesson.diagram.length - 1);
+  const graded = ui.ac.graded && ui.ac.graded.lesson === lesson.id ? ui.ac.graded : null;
+  const pick = id => { stopNarration(); narr.step = 0; ui.ac.sel = id; ui.ac.answers = {}; ui.ac.graded = null; renderAcademy(); const h1 = $('#p-academy h1'); if (h1) h1.focus(); };
+  fill(root,
+    h('div', { class: 'split', style: 'grid-template-columns:250px minmax(0,1fr)' },
+      h('div', { class: 'col' },
+        h('p', { class: 'small mut' }, doneCount + ' of ' + A.LESSONS.length + ' lessons complete'),
+        h('div', { class: 'alist', role: 'list', 'aria-label': 'Lessons' },
+          states.map(([l, s]) => h('button', { role: 'listitem', id: 'les-' + l.id, 'aria-pressed': String(l.id === lesson.id), onclick: () => pick(l.id) },
+            h('div', null, l.n + '. ' + l.title), h('div', { class: 'small ' + (s.done ? 'ok' : 'mut') }, s.done ? '✓ complete' : s.tasksDone + '/' + s.tasks.length + ' tasks · quiz ' + (s.best === null ? 'not taken' : s.best + '/' + l.quiz.length)))),
+          A.LOCKED.map(l => h('button', { disabled: true, title: l.why }, h('div', null, l.n + '. ' + l.title), h('div', { class: 'small mut' }, 'Not available: ' + l.why))))),
+      h('div', { class: 'col' },
+        h('div', { class: 'pane' },
+          h('h1', { style: 'font-size:26px' }, 'Lesson ' + lesson.n + ' · ' + lesson.title),
+          h('p', null, lesson.goal),
+          h('p', { class: 'small mut' }, 'About ' + Math.max(1, Math.round(A.words(lesson) / 200)) + ' min to read, plus the exercise. ' + (st.done ? '✓ Lesson complete.' : '')),
+          h('div', { class: 'diagram', role: 'group', 'aria-label': 'Diagram, step ' + (step + 1) + ' of ' + lesson.diagram.length },
+            h('ol', { class: 'dsteps' }, lesson.diagram.map(([t, c], i) => h('li', { class: i === step ? 'on' : i < step ? 'past' : '' }, h('b', null, t)))),
+            h('p', { class: 'dcap', 'aria-live': 'polite' }, h('b', null, lesson.diagram[step][0] + ': '), lesson.diagram[step][1]),
+            h('div', { class: 'row' },
+              h('button', { class: 'sm', id: 'dback', disabled: step === 0, onclick: () => { narr.step = step - 1; renderAcademy(); } }, 'Back'),
+              h('button', { class: 'sm', id: 'dplay', onclick: () => {
+                if (narr.timer) { clearInterval(narr.timer); narr.timer = null; renderAcademy(); return; }
+                narr.step = 0; narr.timer = setInterval(() => { if (ui.page !== 'academy' || narr.step >= lesson.diagram.length - 1) { clearInterval(narr.timer); narr.timer = null; } else narr.step++; renderAcademy(); }, 2500); renderAcademy();
+              } }, narr.timer ? 'Stop diagram' : 'Play diagram'),
+              h('button', { class: 'sm', id: 'dnext', disabled: step >= lesson.diagram.length - 1, onclick: () => { narr.step = step + 1; renderAcademy(); } }, 'Next'))),
+          h('div', { class: 'row sec' },
+            h('button', { id: 'narrB', disabled: !voice, onclick: () => { if (narr.playing) { stopNarration(); markPara(); } else { try { speechSynthesis.cancel(); } catch (e) { /* */ } speakFrom(lesson, 0); } } }, narr.playing ? 'Stop narration' : 'Play narration'),
+            h('label', { for: 'nrate' }, 'Speed'),
+            h('select', { id: 'nrate', onchange: e => { narr.rate = Number(e.target.value); if (narr.playing) { const i = narr.para; speechSynthesis.cancel(); narr.playing = false; speakFrom(lesson, i); } } }, ['0.75', '1', '1.25', '1.5'].map(r => opt(r, r + '×', String(narr.rate) === r))),
+            h('span', { class: 'small mut' }, voice ? 'Uses a voice built into your device; nothing is sent anywhere.' : 'No offline voice on this device, so narration is off. The transcript below is the full narration.')),
+          h('h3', { class: 'sec' }, 'Transcript'),
+          h('div', { class: 'transcript' }, lesson.concept.map((t, i) => h('p', { class: i === narr.para ? 'reading' : '' }, t)))),
+        h('div', { class: 'pane' }, h('h2', null, 'Exercise'),
+          h('ul', { class: 'steps' }, st.tasks.map(t => h('li', null,
+            h('span', { class: 'st ' + (t.done ? 'done' : 'todo') }, t.done ? '✓ Done' : t.manual ? 'To do' : 'Not yet'),
+            h('span', { class: 'tx' }, t.text),
+            t.manual ? h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'man-' + t.id, checked: t.done, onchange: e => { rec.manual = e.target.checked ? [...new Set([...rec.manual, t.id])] : rec.manual.filter(x => x !== t.id); rec.updatedAt = nowISO(); save(); renderAcademy(); } }), 'Mark done')
+              : h('button', { class: 'sm', onclick: () => go(LESSON_PAGE[lesson.id]) }, 'Go')))),
+          h('p', { class: 'small mut' }, 'Tasks are checked from what is saved in your workspace, so they tick themselves when the work is really there.'),
+          h('div', { class: 'sec' }, h('h3', null, 'Hints (' + Math.min(rec.hints, lesson.hints.length) + ' of ' + lesson.hints.length + ' shown)'),
+            h('ol', { class: 'small' }, lesson.hints.slice(0, rec.hints).map(x => h('li', null, x))),
+            rec.hints < lesson.hints.length ? h('button', { class: 'sm', id: 'hintB', onclick: () => { rec.hints++; rec.updatedAt = nowISO(); save(); renderAcademy(); } }, 'Show next hint') : null),
+          h('dl', { class: 'kv sec', style: 'grid-template-columns:150px minmax(0,1fr)' }, h('dt', null, 'Expected result'), h('dd', { style: 'font-family:inherit' }, lesson.expected), h('dt', null, 'Troubleshooting'), h('dd', { style: 'font-family:inherit' }, lesson.trouble))),
+        h('div', { class: 'pane' }, h('h2', null, 'Knowledge check'),
+          h('p', { class: 'small mut' }, 'Pass mark ' + st.passMark + ' of ' + lesson.quiz.length + '. Best so far: ' + (st.best === null ? 'not taken' : st.best + ' of ' + lesson.quiz.length) + ' in ' + st.attempts + ' attempt(s).'),
+          h('form', { id: 'quiz', onsubmit: e => {
+            e.preventDefault();
+            const ans = lesson.quiz.map((q, i) => ui.ac.answers[i]);
+            if (ans.some(a => a === undefined)) return toast('Answer every question first.', 'w');
+            const g = globalThis.PLAcademy.gradeQuiz(lesson, ans);
+            rec.quizAttempts.push({ at: nowISO(), score: g.score, total: g.total }); rec.updatedAt = nowISO(); save(true);
+            ui.ac.graded = Object.assign({ lesson: lesson.id }, g); renderAcademy();
+            toast('Score ' + g.score + ' of ' + g.total + (g.score >= st.passMark ? ': passed.' : ': not yet. Read the explanations and try again.'));
+          } },
+            lesson.quiz.map((q, i) => h('fieldset', { class: 'quizq' }, h('legend', null, (i + 1) + '. ' + q.q),
+              q.options.map((o, j) => h('label', { class: 'chk qopt' }, h('input', { type: 'radio', name: 'q' + i, value: String(j), checked: ui.ac.answers[i] === j, onchange: () => { ui.ac.answers[i] = j; } }), o)),
+              graded ? h('p', { class: 'small ' + (graded.results[i].correct ? 'ok' : 'err') }, (graded.results[i].correct ? '✓ Correct. ' : '✗ Not quite. The answer is "' + q.options[q.answer] + '". ') + q.why) : null)),
+            h('div', { class: 'row' }, h('button', { class: 'pri', type: 'submit', id: 'quizB' }, graded ? 'Submit again' : 'Check answers'),
+              graded ? h('button', { type: 'button', onclick: () => { ui.ac.answers = {}; ui.ac.graded = null; renderAcademy(); } }, 'Clear answers') : null))),
+        st.done ? h('div', { class: 'banner', role: 'status' }, '✓ Lesson ' + lesson.n + ' complete. ', (() => { const nx = A.LESSONS.find(l => !A.lessonState(ws, l).done); return nx ? h('button', { class: 'sm', onclick: () => pick(nx.id) }, 'Next lesson: ' + nx.title) : 'Every lesson is complete.'; })()) : null)));
+  if (keep) { const k = document.getElementById(keep); if (k) k.focus({ preventScroll: true }); }
+}
+if ('speechSynthesis' in window) { try { speechSynthesis.onvoiceschanged = () => { if (ui.page === 'academy') renderAcademy(); }; } catch (e) { /* ignore */ } }
+
+// ---------- Reports ----------
+function renderReports() {
+  const root = $('#p-reports'), RP = globalThis.PLReport;
+  ui.rp = Object.assign({ scope: 'workspace', runId: ws.runs[0] ? ws.runs[0].id : '', caseId: ws.cases[0] ? ws.cases[0].id : '', users: true, hosts: false, raw: true, title: '' }, ui.rp);
+  const u = ui.rp;
+  if (u.scope === 'case' && !ws.cases.some(c => c.id === u.caseId)) u.caseId = ws.cases[0] ? ws.cases[0].id : '';
+  if (u.scope === 'run' && !ws.runs.some(r => r.id === u.runId)) u.runId = ws.runs[0] ? ws.runs[0].id : '';
+  let rep = null, err = null;
+  try { rep = RP.buildReport(ws, { scope: u.scope, runId: u.runId, caseId: u.caseId, redact: { users: u.users, hosts: u.hosts }, includeRaw: u.raw, title: u.title.trim() }); } catch (e) { err = e.message; }
+  const keep = document.activeElement && document.activeElement.id;
+  const stamp = new Date().toISOString().slice(0, 10);
+  const mark = () => { progress('reportExported'); if (u.scope === 'case') progress('reportExportedCase'); };
+  fill(root, h('h1', null, 'Reports'),
+    h('p', { class: 'mut' }, 'An evidence-based report for someone who was not there: scope, exact rule versions, source records, recorded tests, coverage counts, inconclusive results and limitations. Every report carries a synthetic-data watermark.'),
+    h('div', { class: 'split', style: 'grid-template-columns:320px minmax(0,1fr)' },
+      h('div', { class: 'pane col' },
+        h('div', { class: 'fld' }, h('label', { for: 'rpscope' }, 'Scope'), h('select', { id: 'rpscope', onchange: e => { u.scope = e.target.value; renderReports(); } },
+          opt('workspace', 'Whole workspace', u.scope === 'workspace'), opt('run', 'One run', u.scope === 'run'), opt('case', 'One case', u.scope === 'case'))),
+        u.scope === 'run' ? h('div', { class: 'fld' }, h('label', { for: 'rprun' }, 'Run'), h('select', { id: 'rprun', onchange: e => { u.runId = e.target.value; renderReports(); } }, ws.runs.map(r => opt(r.id, r.scenarioTitle.slice(0, 40) + ' · ' + r.status, r.id === u.runId)))) : null,
+        u.scope === 'case' ? h('div', { class: 'fld' }, h('label', { for: 'rpcase' }, 'Case'), h('select', { id: 'rpcase', onchange: e => { u.caseId = e.target.value; renderReports(); } }, ws.cases.map(c => opt(c.id, c.title.slice(0, 50), c.id === u.caseId)))) : null,
+        h('div', { class: 'fld' }, h('label', { for: 'rptitle' }, 'Title (optional)'), h('input', { id: 'rptitle', value: u.title, maxlength: '120', onchange: e => { u.title = e.target.value; renderReports(); } })),
+        h('fieldset', { style: 'border:0;padding:0;margin:0' }, h('legend', { class: 'small mut' }, 'Redaction and content'),
+          h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'rpusers', checked: u.users, onchange: e => { u.users = e.target.checked; renderReports(); } }), 'Replace user names'), h('br'),
+          h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'rphosts', checked: u.hosts, onchange: e => { u.hosts = e.target.checked; renderReports(); } }), 'Replace host names'), h('br'),
+          h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'rpraw', checked: u.raw, onchange: e => { u.raw = e.target.checked; renderReports(); } }), 'Include raw source records')),
+        rep ? h('p', { class: 'small mut' }, rep.data.alerts.length + ' alerts, ' + rep.data.sources.length + ' source records, ' + rep.data.rules.length + ' rule versions, ' + rep.data.evaluations.length + ' recorded tests. ' + rep.data.redaction.valuesReplaced + ' values replaced by redaction.') : null,
+        err ? h('p', { class: 'err small', role: 'alert' }, err) : null,
+        h('div', { class: 'row' },
+          h('button', { class: 'pri', id: 'rphtml', disabled: !rep, onclick: async () => { await exportText('purplelab-report-' + stamp + '.html', rep.html); mark(); } }, dl ? 'Download HTML' : 'Copy HTML'),
+          h('button', { id: 'rpjson', disabled: !rep, onclick: async () => { await exportText('purplelab-report-' + stamp + '.json', rep.json); mark(); } }, dl ? 'Download JSON' : 'Copy JSON')),
+        h('p', { class: 'small mut' }, 'The HTML file has no scripts and opens in any browser; print it to PDF from there if you need one.')),
+      h('div', { class: 'pane' }, h('h2', null, 'Preview'),
+        rep ? h('iframe', { id: 'rpframe', title: 'Report preview', sandbox: '', srcdoc: rep.html, class: 'rpframe' }) : h('p', { class: 'mut' }, err || 'Nothing to preview.'))));
+  if (keep) { const k = document.getElementById(keep); if (k) k.focus(); }
+}
+
 // ---------- ATT&CK subset ----------
 function renderAttack() {
   const root = $('#p-attack'), u = ui.att, q = u.q.toLowerCase();
@@ -1185,7 +1352,7 @@ function renderAttack() {
       h('input', { id: 'atq', type: 'search', placeholder: 'Search ID or name', 'aria-label': 'Search techniques', value: u.q, oninput: e => { u.q = e.target.value; renderAttack(); } }),
       h('select', { 'aria-label': 'Tactic', onchange: e => { u.tactic = e.target.value; renderAttack(); } }, opt('', 'All tactics', !u.tactic), tactics.map(t => opt(t, t, u.tactic === t)))),
     h('div', { class: 'split' },
-      h('div', { class: 'alist' }, list.map(t => h('button', { 'aria-pressed': String(sel && t.id === sel.id), onclick: () => { u.sel = t.id; renderAttack(); } }, h('b', { class: 'mono' }, t.id), ' ' + t.name, h('div', { class: 'small mut' }, t.tactics.join(', '))))),
+      h('div', { class: 'alist' }, list.map(t => h('button', { 'aria-pressed': String(sel && t.id === sel.id), onclick: () => { u.sel = t.id; progress('viewedAttack'); renderAttack(); } }, h('b', { class: 'mono' }, t.id), ' ' + t.name, h('div', { class: 'small mut' }, t.tactics.join(', '))))),
       sel ? h('div', { class: 'pane' }, h('h2', null, sel.id + ' · ' + sel.name),
         h('dl', { class: 'kv' }, h('dt', null, 'Tactics'), h('dd', null, sel.tactics.join(', ')), h('dt', null, 'Platforms'), h('dd', null, sel.platforms.join(', ')), h('dt', null, 'Source'), h('dd', null, h('a', { href: sel.url, target: '_blank', rel: 'noopener noreferrer' }, sel.url))),
         sel.note ? h('p', { class: 'small unk sec' }, sel.note) : null,
@@ -1258,7 +1425,7 @@ async function applyImport() {
   if (!next.scenarios.length) next.scenarios.push(PL.beginnerScenario());
   if (!next.scenarios.some(s => s.id === next.activeScenarioId)) next.activeScenarioId = next.scenarios[0].id;
   next.settings = Object.assign({ reducedMotion: 'system', speed: 20 }, next.settings); next.progress = next.progress || {};
-  next.cases = next.cases || []; next.evaluations = next.evaluations || [];
+  next.cases = next.cases || []; next.evaluations = next.evaluations || []; next.academy = next.academy || { lessons: {} };
   ws = next; undo.past = []; undo.future = []; ui.sel = null; ui.det.ruleId = ws.rules[0] ? ws.rules[0].id : null; ui.det.result = null; ui.tel.runId = null; ui.al.sel = null;
   save(true); applyMotion(); toast('Backup imported.'); render();
 }
@@ -1272,6 +1439,7 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); doUndo(); }
   else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); doRedo(); }
 });
+$('#skip').addEventListener('click', () => focusHeading());
 $('#collapse').addEventListener('click', () => { const s = $('#shell'); s.classList.toggle('collapsed'); $('#collapse').setAttribute('aria-expanded', String(!s.classList.contains('collapsed'))); });
 window.addEventListener('hashchange', route);
 if (window.claude && typeof window.claude.use === 'function') window.claude.use('downloads').then(d => { dl = d; if (ui.page === 'workspace') renderWorkspace(); }).catch(() => {});

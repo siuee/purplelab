@@ -160,3 +160,20 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
 .covcell{display:block;width:100%;text-align:left;margin-bottom:8px;padding:10px;background:var(--s1)}
 .covcell[aria-pressed=true]{border-color:var(--blue);background:var(--blue2)}
 @media (max-width:900px){.cov{grid-template-columns:minmax(0,1fr)!important}}
+/* M5 */
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:fixed;left:8px;top:-60px;z-index:70;background:var(--blue2);border-color:var(--blue);color:#fff}
+.skip:focus{top:8px}
+.diagram{background:var(--s2);border:1px solid var(--line);border-radius:8px;padding:12px;margin:10px 0}
+.dsteps{list-style:none;margin:0 0 8px;padding:0;display:flex;gap:6px;flex-wrap:wrap}
+.dsteps li{flex:1 1 110px;border:1px solid var(--line);border-radius:6px;padding:8px;text-align:center;background:var(--s1);transition:background .3s,border-color .3s,transform .3s}
+.dsteps li.past{border-color:#2c6c62}
+.dsteps li.on{border-color:var(--teal);background:#12302c;transform:translateY(-2px)}
+.dcap{min-height:3em}
+.transcript p{max-width:72ch;padding:2px 6px;border-left:3px solid transparent}
+.transcript p.reading{border-left-color:var(--teal);background:var(--s2)}
+.quizq{border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:0 0 10px}
+.quizq legend{padding:0 4px;font-weight:600}
+.qopt{display:flex;margin:4px 0;font-size:14px}
+.rpframe{width:100%;height:calc(100vh - 220px);min-height:420px;border:1px solid var(--line);border-radius:6px;background:#fff}
+@media (prefers-reduced-motion:reduce){.dsteps li{transition:none}}

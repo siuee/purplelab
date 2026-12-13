@@ -30,13 +30,13 @@ test.after(async () => { await browser.close(); });
 
 test('M0/M4 shell: every route renders, demo dataset loads, disabled items explain why', async () => {
   await page.waitForSelector('#p-home h1');
-  for (const h of ['home', 'studio', 'telemetry', 'detection', 'alerts', 'cases', 'coverage', 'attack', 'workspace']) {
+  for (const h of ['home', 'studio', 'telemetry', 'detection', 'alerts', 'cases', 'coverage', 'attack', 'academy', 'reports', 'workspace']) {
     await goto(h);
     assert.ok(await page.locator('#p-' + h).isVisible(), h + ' visible');
     assert.ok((await page.locator('#p-' + h).innerText()).length > 20, h + ' has content');
   }
   const disabled = page.locator('nav button[disabled]');
-  assert.equal(await disabled.count(), 3);
+  assert.equal(await disabled.count(), 1);
   assert.match(await disabled.first().innerText(), /planned M7/);
   await goto('home'); await shot('01-home');
 });
@@ -58,6 +58,7 @@ test('UI-01 drag a card onto the canvas, connect it by dragging a port, save, re
   await page.mouse.up();
   // connect new node -> End using the inspector
   await page.locator('.node[data-id="' + added.id + '"]').focus();
+  await page.keyboard.press('Enter');
   await page.selectOption('#ctgt', 'n-end');
   await page.click('#insp button:has-text("Connect")');
   sc = (await ws()).scenarios[0];
@@ -83,6 +84,7 @@ test('UI-01 drag a card onto the canvas, connect it by dragging a port, save, re
 test('UI-02 keyboard Add, Move and Connect work without a mouse', async () => {
   await goto('studio');
   await page.locator('.node[data-id="n-sysinfo"]').focus();
+  await page.keyboard.press('Enter');
   const before = await nodeCount();
   await page.locator('.pal-item[data-kind="file_activity"] button').focus();
   await page.keyboard.press('Enter');
@@ -113,12 +115,14 @@ test('UI-02 keyboard Add, Move and Connect work without a mouse', async () => {
 test('RUN-02 (UI) a loop is rejected with an explanation; an invalid graph cannot run', async () => {
   await goto('studio');
   await page.locator('.node[data-id="n-proc"]').focus();
+  await page.keyboard.press('Enter');
   await page.selectOption('#ctgt', 'n-benign');
   await page.click('#insp button:has-text("Connect")');
   assert.match(await page.locator('#toast').innerText(), /loop/);
   assert.ok(!(await ws()).scenarios[0].edges.some(e => e.from === 'n-proc' && e.to === 'n-benign'));
   // break the graph: remove the only connection into End's predecessor and try to run
   await page.locator('.node[data-id="n-check"]').focus();
+  await page.keyboard.press('Enter');
   const n = (await ws()).scenarios[0].edges.length;
   await page.locator('#insp button[aria-label="Remove connection to End"]').click();
   assert.equal((await ws()).scenarios[0].edges.length, n - 1);
@@ -326,6 +330,89 @@ test('M4 Sigma export: saved version exports, unsupported draft is flagged and n
   await page.click('button:has-text("Discard draft edits")');
 });
 
+test('M5 templates and registry model: create from template, run, filter event 13, save and apply a view', async () => {
+  await goto('studio');
+  await page.selectOption('#tplsel', 'tpl-registry');
+  await page.click('#tplB');
+  let w = await ws();
+  const sc = w.scenarios.find(x => x.id === w.activeScenarioId);
+  assert.equal(sc.title, 'Registry observation model');
+  assert.ok(sc.nodes.some(n => n.kind === 'registry_observation'));
+  await page.selectOption('#speed', '200');
+  await page.click('#playB');
+  await page.waitForFunction(() => window.__purplelab.ws.runs[0].status === 'done', null, { timeout: 30000 });
+  await goto('telemetry');
+  await page.selectOption('#teid', '13');
+  const rows = page.locator('#p-telemetry tbody tr');
+  assert.ok(await rows.count() >= 8);
+  assert.match(await rows.first().innerText(), /HK(LM|CU)\\SOFTWARE/);
+  await page.fill('#vname', 'Registry writes');
+  await page.click('#vsave');
+  w = await ws();
+  assert.deepEqual(w.settings.savedViews.map(v => v.name), ['Registry writes']);
+  await page.selectOption('#teid', '');
+  await page.click('#p-telemetry button:has-text("Apply")');
+  assert.equal(await page.inputValue('#teid'), '13');
+  await page.check('#tlabels'); await page.uncheck('#tlabels');
+  await page.selectOption('#teid', '');
+});
+
+test('M5 Academy: tasks tick from workspace state, hints, diagram, quiz feedback, pass, manual task', async () => {
+  await goto('academy');
+  assert.equal(await page.locator('#p-academy .alist button:not([disabled])').count(), 11);
+  assert.match(await page.locator('#p-academy .alist button[disabled]').innerText(), /M7/);
+  await page.click('#les-visual-rules');
+  const ex = () => page.locator('#p-academy .steps').innerText();
+  assert.equal(((await ex()).match(/✓ Done/g) || []).length, 2, 'both tasks already satisfied by earlier work');
+  const cap0 = await page.locator('.dcap').innerText();
+  await page.click('#dnext');
+  assert.notEqual(await page.locator('.dcap').innerText(), cap0);
+  await page.click('#hintB');
+  assert.match(await page.locator('#p-academy').innerText(), /Hints \(1 of 3 shown\)/);
+  const narr = page.locator('#narrB');
+  if (await narr.isDisabled()) assert.match(await page.locator('#p-academy').innerText(), /No offline voice/);
+  // wrong answers first
+  for (let i = 0; i < 3; i++) await page.locator('input[name="q' + i + '"]').nth(i === 0 ? 0 : 3 % (await page.locator('input[name="q' + i + '"]').count())).check();
+  await page.click('#quizB');
+  assert.match(await page.locator('#quiz').innerText(), /Not quite|Correct/);
+  let st = await page.evaluate(() => window.PLAcademy.lessonState(window.__purplelab.ws, window.PLAcademy.LESSONS.find(l => l.id === 'visual-rules')));
+  assert.equal(st.attempts, 1);
+  const answers = await page.evaluate(() => window.PLAcademy.LESSONS.find(l => l.id === 'visual-rules').quiz.map(q => q.answer));
+  for (let i = 0; i < 3; i++) await page.locator('input[name="q' + i + '"]').nth(answers[i]).check();
+  await page.click('#quizB');
+  st = await page.evaluate(() => window.PLAcademy.lessonState(window.__purplelab.ws, window.PLAcademy.LESSONS.find(l => l.id === 'visual-rules')));
+  assert.equal(st.best, 3); assert.equal(st.done, true);
+  assert.match(await page.locator('#p-academy').innerText(), /Lesson 6 complete/);
+  await page.click('#les-safe-scope');
+  await page.check('#man-scope');
+  st = await page.evaluate(() => window.PLAcademy.lessonState(window.__purplelab.ws, window.PLAcademy.LESSONS[0]));
+  assert.equal(st.tasks[0].done, true);
+  await page.click('#les-visual-rules');
+  await shot('11-academy');
+});
+
+test('M8 Reports: case-scoped preview is watermarked, redacted, script-free; export marks progress', async () => {
+  await goto('reports');
+  await page.selectOption('#rpscope', 'case');
+  const frame = page.frameLocator('#rpframe');
+  const text = await frame.locator('body').innerText();
+  assert.match(text, /SYNTHETIC TRAINING DATA/);
+  assert.match(text, /Benign alternatives considered/);
+  assert.ok(!/trainee/.test(text), 'user names replaced by default');
+  assert.match(text, /USER-1/);
+  const srcdoc = await page.getAttribute('#rpframe', 'srcdoc');
+  assert.ok(!/<script/i.test(srcdoc));
+  assert.equal(await page.getAttribute('#rpframe', 'sandbox'), '');
+  await page.click('#rphtml');
+  await page.waitForTimeout(200);
+  const w = await ws();
+  assert.ok(w.progress.reportExported && w.progress.reportExportedCase);
+  await page.uncheck('#rpusers');
+  assert.match(await page.frameLocator('#rpframe').locator('body').innerText(), /trainee/);
+  await page.check('#rpusers');
+  await shot('12-report');
+});
+
 test('DATA-01 reload restores rules, runs, triage and journey progress', async () => {
   const before = await ws();
   await page.waitForTimeout(500);
@@ -334,6 +421,9 @@ test('DATA-01 reload restores rules, runs, triage and journey progress', async (
   assert.equal(after.rules[0].versions.length, before.rules[0].versions.length);
   assert.equal(after.runs.length, before.runs.length);
   assert.equal(after.cases.length, 1);
+  assert.equal(after.academy.lessons['visual-rules'].quizAttempts.length, 2);
+  assert.equal(after.academy.lessons['visual-rules'].hints, 1);
+  assert.equal(after.settings.savedViews.length, 1);
   assert.equal(after.evaluations.length, before.evaluations.length);
   const a = after.runs.flatMap(r => r.alerts).find(x => x.disposition === 'benign');
   assert.ok(a && /benign lookalike/.test(a.notes));
@@ -375,7 +465,7 @@ test('SEC-02 oversized import is rejected', async () => {
 });
 
 test('A11Y-01 (partial) every visible control has an accessible name; studio usable at 1024x768', async () => {
-  for (const h of ['home', 'studio', 'telemetry', 'detection', 'alerts', 'cases', 'coverage', 'attack', 'workspace']) {
+  for (const h of ['home', 'studio', 'telemetry', 'detection', 'alerts', 'cases', 'coverage', 'attack', 'academy', 'reports', 'workspace']) {
     await goto(h);
     const unnamed = await page.evaluate(() => [...document.querySelectorAll('button, select, input, textarea')].filter(el => el.offsetParent !== null).filter(el => {
       const name = (el.getAttribute('aria-label') || el.textContent || '').trim();
@@ -392,6 +482,81 @@ test('A11Y-01 (partial) every visible control has an accessible name; studio usa
   assert.ok(cv.width > 400 && cv.height > 300, 'canvas has room at 1024x768');
   await shot('07-studio-1024');
   await page.setViewportSize({ width: 1440, height: 900 });
+});
+
+test('A11Y-01 keyboard-only journey in a fresh workspace: add a card, run, inspect, edit and save a rule, test it, triage an alert', async () => {
+  const c2 = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const p = await c2.newPage();
+  const errs = [];
+  p.on('pageerror', e => errs.push(e.message));
+  await p.goto(URL);
+  await p.waitForSelector('nav button');
+  const tabTo = async (fn, arg, max = 400) => {
+    for (let i = 0; i < max; i++) {
+      await p.keyboard.press('Tab');
+      if (await p.evaluate(fn, arg)) return;
+    }
+    throw new Error('could not reach by Tab: ' + arg);
+  };
+  const isText = t => { const a = document.activeElement; return !!a && a.tagName === 'BUTTON' && a.textContent.trim().startsWith(t); };
+  const isSel = s => { const a = document.activeElement; return !!a && a.matches(s); };
+  const W = () => p.evaluate(() => JSON.parse(JSON.stringify(window.__purplelab.ws)));
+  // skip button reachable by Tab, and it moves focus to the page heading
+  await tabTo(isSel, '#skip');
+  await p.keyboard.press('Enter');
+  assert.equal(await p.evaluate(() => document.activeElement.tagName), 'H1', 'skip button moves focus to the page heading');
+  await tabTo(isText, 'SScenario Studio');
+  await p.keyboard.press('Enter');
+  await tabTo(isSel, '.node[data-id="n-proc"]');
+  await p.keyboard.press('Enter');
+  await tabTo(isSel, '.pal-item[data-kind="discovery_files"] button');
+  await p.keyboard.press('Enter');
+  let w = await W();
+  const added = w.scenarios[0].nodes.find(n => n.kind === 'discovery_files');
+  assert.ok(added && w.scenarios[0].edges.some(e => e.from === 'n-proc' && e.to === added.id));
+  await tabTo(isSel, '#speed');
+  await p.keyboard.press('End');
+  assert.equal(await p.inputValue('#speed'), '200');
+  await tabTo(isSel, '#playB');
+  await p.keyboard.press('Enter');
+  await p.waitForFunction(() => window.__purplelab.ws.runs[0] && window.__purplelab.ws.runs[0].status === 'done', null, { timeout: 30000 });
+  await tabTo(isText, 'TTelemetry Explorer');
+  await p.keyboard.press('Enter');
+  await tabTo(isSel, '#p-telemetry tbody tr');
+  await p.keyboard.press('ArrowDown');
+  assert.ok(await p.locator('#p-telemetry .pane h2').isVisible(), 'event inspector open');
+  await tabTo(isText, 'DDetection Studio');
+  await p.keyboard.press('Enter');
+  await tabTo(isText, '+ Condition');
+  await p.keyboard.press('Enter');
+  await tabTo(isSel, '#builder .cond:last-of-type select[aria-label="Field"]');
+  await p.keyboard.type('ParentI');
+  await tabTo(isSel, '#builder .cond:last-of-type input[aria-label="Value"]');
+  await p.keyboard.type('DocViewer.exe');
+  await tabTo(isText, 'Save as v2');
+  await p.keyboard.press('Enter');
+  w = await W();
+  assert.equal(w.rules[0].versions.length, 2);
+  assert.equal(w.rules[0].versions[1].rule.root.children[1].field, 'ParentImage');
+  await tabTo(isSel, '#dtg');
+  await p.keyboard.press('End');
+  await tabTo(isSel, '#runtest');
+  await p.keyboard.press('Enter');
+  assert.match(await p.locator('#testout').innerText(), /FP · false positive/);
+  await tabTo(isText, 'AAlerts');
+  await p.keyboard.press('Enter');
+  await tabTo(isSel, '#p-alerts .alist button');
+  await p.keyboard.press('Enter');
+  await tabTo(isSel, '#adsel');
+  await p.keyboard.press('ArrowDown');
+  await tabTo(isSel, '#anotes');
+  await p.keyboard.type('Keyboard-only triage note.');
+  w = await W();
+  const a = w.runs[0].alerts.find(x => x.notes === 'Keyboard-only triage note.');
+  assert.ok(a && a.disposition !== 'new');
+  assert.equal((await W()).evaluations.length, 1);
+  assert.deepEqual(errs, []);
+  await c2.close();
 });
 
 test('SEC offline: no network requests, no dialogs, no console errors during the whole session', async () => {

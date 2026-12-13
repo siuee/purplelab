@@ -168,10 +168,28 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
 .covcell{display:block;width:100%;text-align:left;margin-bottom:8px;padding:10px;background:var(--s1)}
 .covcell[aria-pressed=true]{border-color:var(--blue);background:var(--blue2)}
 @media (max-width:900px){.cov{grid-template-columns:minmax(0,1fr)!important}}
+/* M5 */
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:fixed;left:8px;top:-60px;z-index:70;background:var(--blue2);border-color:var(--blue);color:#fff}
+.skip:focus{top:8px}
+.diagram{background:var(--s2);border:1px solid var(--line);border-radius:8px;padding:12px;margin:10px 0}
+.dsteps{list-style:none;margin:0 0 8px;padding:0;display:flex;gap:6px;flex-wrap:wrap}
+.dsteps li{flex:1 1 110px;border:1px solid var(--line);border-radius:6px;padding:8px;text-align:center;background:var(--s1);transition:background .3s,border-color .3s,transform .3s}
+.dsteps li.past{border-color:#2c6c62}
+.dsteps li.on{border-color:var(--teal);background:#12302c;transform:translateY(-2px)}
+.dcap{min-height:3em}
+.transcript p{max-width:72ch;padding:2px 6px;border-left:3px solid transparent}
+.transcript p.reading{border-left-color:var(--teal);background:var(--s2)}
+.quizq{border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:0 0 10px}
+.quizq legend{padding:0 4px;font-weight:600}
+.qopt{display:flex;margin:4px 0;font-size:14px}
+.rpframe{width:100%;height:calc(100vh - 220px);min-height:420px;border:1px solid var(--line);border-radius:6px;background:#fff}
+@media (prefers-reduced-motion:reduce){.dsteps li{transition:none}}
 
 </style>
 </head>
 <body>
+<button class="skip" id="skip">Skip to page content</button>
 <header class="top">
   <button id="collapse" class="ghost" aria-label="Collapse or expand navigation" aria-expanded="true" aria-controls="nav">☰</button>
   <span class="brand">PURPLE<b>LAB</b></span>
@@ -180,7 +198,7 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
 </header>
 <div class="shell" id="shell">
   <nav id="nav" aria-label="Main"></nav>
-  <main>
+  <main id="main">
     <section class="page" id="p-home" aria-label="Home"><p>Loading PURPLELAB…</p></section>
     <section class="page" id="p-studio" aria-label="Scenario Studio"></section>
     <section class="page" id="p-telemetry" aria-label="Telemetry Explorer"></section>
@@ -189,6 +207,8 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
     <section class="page" id="p-cases" aria-label="SOC cases"></section>
     <section class="page" id="p-coverage" aria-label="Coverage"></section>
     <section class="page" id="p-attack" aria-label="ATT&amp;CK subset"></section>
+    <section class="page" id="p-academy" aria-label="Academy"></section>
+    <section class="page" id="p-reports" aria-label="Reports"></section>
     <section class="page" id="p-workspace" aria-label="Settings and backup"></section>
   </main>
 </div>
@@ -202,7 +222,7 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
   'use strict';
 
   const SCHEMA = 'purplelab.workspace';
-  const SCHEMA_VERSION = 2;
+  const SCHEMA_VERSION = 3;
   const LIMITS = {
     maxNodes: 100, maxEvents: 10000, maxEventsPerNode: 200, maxDuration: 3600,
     maxLabel: 60, maxValue: 200, maxConds: 30, maxDepth: 4, maxBackground: 500,
@@ -269,6 +289,10 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
     dns_activity: { label: 'DNS activity model', group: 'Telemetry model', emits: true, eventId: 22, attack: null, def: { eventCount: 2, durationSec: 30 },
       desc: 'Fictional name lookups (Sysmon-like event 22) for a .invalid domain that cannot resolve anywhere.',
       expected: ['Image', 'QueryName', 'User'], notes: 'No technique mapping: a DNS lookup on its own proves nothing.' },
+    registry_observation: { label: 'Registry observation model', group: 'Telemetry model', emits: true, eventId: 13, attack: null, def: { eventCount: 4, durationSec: 40 },
+      desc: 'Prewritten, fictional registry value records (Sysmon-like event 13). Nothing touches a real registry. About half are normal updater writes.',
+      expected: ['Image', 'TargetObject', 'Details', 'User'],
+      notes: 'Compare which program wrote the value and under which key. Registry telemetry needs context before it means anything.' },
     delay: { label: 'Delay', group: 'Flow', emits: false, def: { durationSec: 30 }, desc: 'Advances the virtual clock without emitting events.' },
     checkpoint: { label: 'Detection checkpoint', group: 'Flow', emits: false, def: { durationSec: 5 }, desc: 'Marks a point where you check which alerts have fired so far. Emits no events.' },
   };
@@ -283,6 +307,8 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
     Activity: { desc: 'Plain-language description of the modeled activity. Teaching aid, not a real Sysmon field.' },
     TargetFilename: { desc: 'File path created (event 11).' },
     QueryName: { desc: 'Name looked up (event 22). Fictional .invalid domains only.' },
+    TargetObject: { desc: 'Registry key and value name that was set (event 13). Fictional keys only.' },
+    Details: { desc: 'Data written to the registry value (event 13). Fictional text.' },
     ProcessGuid: { desc: 'Stable identifier of the process. Better than PID for correlation.' },
     ParentProcessGuid: { desc: 'Stable identifier of the parent process.' },
   };
@@ -291,6 +317,7 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
     gt: '>', gte: '≥', lt: '<', lte: '≤',
   };
   const NUMERIC_OPS = ['gt', 'gte', 'lt', 'lte'];
+  const EVENT_TYPES = { 1: 'Process creation', 11: 'File creation', 13: 'Registry value set', 22: 'DNS query' };
   const SEVERITIES = ['informational', 'low', 'medium', 'high'];
   const DISPOSITIONS = ['new', 'needs investigation', 'benign', 'suspicious', 'insufficient evidence'];
 
@@ -433,6 +460,17 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
         const c = ctx.chain[host];
         e = { event_id: 11, fields: { Image: c ? c.image : P.app, TargetFilename: 'C:\\Lab\\Staging\\inventory-' + (ctx.file++) + '.tmp', User: 'LAB\\trainee', Activity: 'Modeled staging of a fictional inventory file' } };
         guid = c ? c.guid : guid; parent = c ? parentGuid('docviewer') : parentGuid('docviewer'); label = 'suspicious'; break;
+      }
+      case 'registry_observation': {
+        const c = ctx.chain[host];
+        if (rnd() < 0.5) {
+          e = { event_id: 13, fields: { Image: P.updater, TargetObject: 'HKLM\\SOFTWARE\\ExampleApp\\Version', Details: 'fictional version 4.' + (ctx.file++), User: 'LAB\\svc-software', Activity: 'Updater records its version (benign)' } };
+          guid = parentGuid('updater'); parent = parentGuid('softwarecenter'); label = 'benign';
+        } else {
+          e = { event_id: 13, fields: { Image: c ? c.image : P.app, TargetObject: 'HKCU\\SOFTWARE\\ExampleLab\\Inventory\\LastRun', Details: 'fictional marker ' + (ctx.file++), User: 'LAB\\trainee', Activity: 'Modeled program records when it last ran inventory' } };
+          guid = c ? c.guid : guid; parent = parentGuid('docviewer'); label = 'suspicious';
+        }
+        break;
       }
       case 'dns_activity': {
         const c = ctx.chain[host];
@@ -578,7 +616,7 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
     if (!isObj(rule)) return ['Rule is not an object.'];
     if (typeof rule.title !== 'string' || !rule.title.trim() || rule.title.length > 80) errs.push('Title must be 1 to 80 characters.');
     if (!SEVERITIES.includes(rule.severity)) errs.push('Pick a severity.');
-    if (!Array.isArray(rule.eventIds) || rule.eventIds.some(x => ![1, 11, 22].includes(x))) errs.push('Event scope must be 1, 11 or 22.');
+    if (!Array.isArray(rule.eventIds) || rule.eventIds.some(x => !EVENT_TYPES[x])) errs.push('Event scope must be 1, 11, 13 or 22.');
     if (!Array.isArray(rule.attack) || rule.attack.some(x => !ATTACK.techniques.some(t => t.id === x))) errs.push('ATT&CK tags must come from the catalogue.');
     if (typeof rule.description !== 'string' || rule.description.length > 500) errs.push('Description is limited to 500 characters.');
     if (typeof rule.fpNotes !== 'string' || rule.fpNotes.length > 500) errs.push('False-positive notes are limited to 500 characters.');
@@ -705,7 +743,7 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
       if (!Array.isArray(r.events) || r.events.length > LIMITS.maxEvents) { errs.push('Run ' + (i + 1) + ' events missing or over budget.'); return; }
       const evIds = new Set();
       for (const e of r.events) {
-        if (!isObj(e) || typeof e.id !== 'string' || !isObj(e.fields) || ![1, 11, 22].includes(e.event_id) || typeof e.raw !== 'string' || e.raw.length > 20000) { errs.push('Run ' + (i + 1) + ' has a malformed event.'); return; }
+        if (!isObj(e) || typeof e.id !== 'string' || !isObj(e.fields) || !EVENT_TYPES[e.event_id] || typeof e.raw !== 'string' || e.raw.length > 20000) { errs.push('Run ' + (i + 1) + ' has a malformed event.'); return; }
         if (Object.values(e.fields).some(v => typeof v !== 'string' && typeof v !== 'number')) { errs.push('Run ' + (i + 1) + ' event fields must be text or numbers.'); return; }
         if (!['synthetic', 'replay', 'authorized_import'].includes(e.provenance)) { errs.push('Run ' + (i + 1) + ' event has unknown provenance.'); return; }
         evIds.add(e.id);
@@ -720,6 +758,7 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
     });
     if (!isObj(ws.settings)) errs.push('Settings missing.');
     if (!errs.length) validateCasesAndEvals(ws, errs);
+    if (!errs.length) validateAcademy(ws, errs);
     return errs.slice(0, 25);
   }
   function parseWorkspace(text) {
@@ -754,6 +793,51 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
     return { id: 'sc-beginner', title: 'Beginner: discovery model with benign lookalikes', revision: 1, seed: 42, settings: { background: 8, dropout: 10 }, nodes, edges,
       objectives: 'Watch process-creation telemetry, tell the modeled discovery chain apart from normal ExampleApp starts, and build a rule that flags only the modeled chain.' };
   }
+  // Scenario template library (blueprint section 10). Each is a ready-to-edit graph of fixed cards.
+  function templateScenario(spec) {
+    const nodes = [newNode('start', 'n-start', 40, 200)], edges = [];
+    let prev = ['n-start'], x = 250;
+    spec.steps.forEach((step, i) => {
+      const ids = (Array.isArray(step) ? step : [step]).map((st, j) => {
+        const id = 'n' + (i + 1) + (j ? String.fromCharCode(97 + j) : '');
+        const n = newNode(st.kind, id, x, 80 + j * 150 + (Array.isArray(step) ? 0 : 120), st.host || 'LAB-WS01');
+        Object.assign(n.params, st.params || {});
+        nodes.push(n);
+        prev.forEach(p => edges.push({ from: p, to: id }));
+        return id;
+      });
+      prev = ids; x += 220;
+    });
+    nodes.push(newNode('end', 'n-end', x, 200));
+    prev.forEach(p => edges.push({ from: p, to: 'n-end' }));
+    return { id: spec.id, title: spec.title, revision: 1, seed: spec.seed, settings: spec.settings, nodes, edges, objectives: spec.objectives };
+  }
+  const TEMPLATES = [
+    { id: 'tpl-process-tree', title: 'Process tree basics', seed: 7, settings: { background: 6, dropout: 0 },
+      objectives: 'Follow parent and child processes. Find the processes whose parent never appears in the telemetry.',
+      steps: [{ kind: 'benign_activity', params: { label: 'Normal desktop activity', eventCount: 5 } }, { kind: 'interpreter_model', params: { eventCount: 1 } }, { kind: 'discovery_process', params: { eventCount: 2 } }] },
+    { id: 'sc-beginner', title: 'Beginner: discovery model with benign lookalikes', builtin: true,
+      objectives: 'Tell the modeled discovery chain apart from normal ExampleApp starts, and build a rule that flags only the chain.' },
+    { id: 'tpl-file', title: 'File activity model', seed: 11, settings: { background: 20, dropout: 5 },
+      objectives: 'Compare modeled staging files with the updater\u2019s cache files and write a field-based file rule.',
+      steps: [{ kind: 'discovery_sysinfo', params: { eventCount: 1 } }, { kind: 'file_activity', params: { eventCount: 5, durationSec: 60 } }, { kind: 'benign_activity', params: { eventCount: 4 } }] },
+    { id: 'tpl-dns', title: 'DNS activity model', seed: 22, settings: { background: 24, dropout: 5 },
+      objectives: 'Test a DNS rule against the updater\u2019s normal lookups. Every name ends in .invalid and resolves nowhere.',
+      steps: [{ kind: 'discovery_sysinfo', params: { eventCount: 1 } }, { kind: 'dns_activity', params: { eventCount: 4, durationSec: 60 } }] },
+    { id: 'tpl-registry', title: 'Registry observation model', seed: 13, settings: { background: 8, dropout: 0 },
+      objectives: 'Triage prewritten registry records. Decide which writes need context before they mean anything. No registry is changed.',
+      steps: [{ kind: 'benign_activity', params: { eventCount: 3 } }, { kind: 'discovery_sysinfo', params: { eventCount: 1 } }, { kind: 'registry_observation', params: { eventCount: 8, durationSec: 60 } }] },
+    { id: 'tpl-multistage', title: 'Multi-stage SOC exercise', seed: 99, settings: { background: 40, dropout: 20 },
+      objectives: 'Several hosts, several stages and missing telemetry. Write more than one rule, group alerts into a case, and report what stayed inconclusive.',
+      steps: [{ kind: 'benign_activity', params: { label: 'Start of day', eventCount: 6 } },
+        [{ kind: 'discovery_sysinfo', params: { eventCount: 2 } }, { kind: 'interpreter_model', host: 'LAB-WS02', params: { eventCount: 1 } }],
+        [{ kind: 'discovery_process', params: { eventCount: 2 } }, { kind: 'discovery_files', host: 'LAB-WS02', params: { eventCount: 2 } }],
+        [{ kind: 'file_activity', params: { eventCount: 3 } }, { kind: 'dns_activity', host: 'LAB-WS02', params: { eventCount: 3 } }, { kind: 'registry_observation', host: 'LAB-SRV01', params: { eventCount: 4 } }],
+        { kind: 'checkpoint' }] },
+  ];
+  function templates() { return TEMPLATES.map(t => ({ id: t.id, title: t.title, objectives: t.objectives })); }
+  function fromTemplate(id) { const t = TEMPLATES.find(x => x.id === id); if (!t) throw new PLError(['Unknown template.']); return t.builtin ? beginnerScenario() : templateScenario(t); }
+
   // Labeled evaluation fixtures, generated from the built-in template with fixed seeds (not from the user's edits).
   function fixtures() {
     const base = beginnerScenario();
@@ -780,11 +864,11 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
   // Non-destructive upgrade of older workspace files. Returns a new object; never deletes data.
   function migrateWorkspace(obj) {
     if (!isObj(obj) || obj.schema !== SCHEMA) return { ws: obj, migrated: false };
-    if (obj.schemaVersion === 1) {
-      const ws = Object.assign({}, obj, { schemaVersion: 2, cases: [], evaluations: [] });
-      return { ws, migrated: true, from: 1 };
-    }
-    return { ws: obj, migrated: false };
+    const from = obj.schemaVersion;
+    let ws = obj;
+    if (ws.schemaVersion === 1) ws = Object.assign({}, ws, { schemaVersion: 2, cases: [], evaluations: [] });
+    if (ws.schemaVersion === 2) ws = Object.assign({}, ws, { schemaVersion: 3, academy: { lessons: {} } });
+    return ws === obj ? { ws: obj, migrated: false } : { ws, migrated: true, from };
   }
 
   function validateCasesAndEvals(ws, errs) {
@@ -807,6 +891,22 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
         ['tp', 'fp', 'tn', 'fn', 'incPos', 'incNeg', 'n'].some(k => !Number.isInteger(e[k]) || e[k] < 0) || !Array.isArray(e.attack) || e.attack.some(a => typeof a !== 'string'))
         errs.push('Evaluation ' + (i + 1) + ' is malformed.');
     });
+  }
+
+  function validateAcademy(ws, errs) {
+    const a = ws.academy;
+    if (!isObj(a) || !isObj(a.lessons)) { errs.push('Academy progress missing.'); return; }
+    const keys = Object.keys(a.lessons);
+    if (keys.length > 50) { errs.push('Too many lesson records.'); return; }
+    for (const k of keys) {
+      const l = a.lessons[k];
+      if (!/^[a-z0-9-]{1,40}$/.test(k) || !isObj(l)) { errs.push('Lesson record "' + clip(k, 30) + '" is malformed.'); continue; }
+      if (!Array.isArray(l.manual) || l.manual.some(x => typeof x !== 'string' || x.length > 40) || l.manual.length > 30) errs.push('Lesson ' + clip(k, 30) + ' manual-completion list is malformed.');
+      if (!Array.isArray(l.quizAttempts) || l.quizAttempts.length > 200 || l.quizAttempts.some(q => !isObj(q) || !Number.isInteger(q.score) || !Number.isInteger(q.total) || q.score < 0 || q.score > q.total)) errs.push('Lesson ' + clip(k, 30) + ' quiz attempts are malformed.');
+      if (!Number.isInteger(l.hints || 0) || (l.hints || 0) < 0) errs.push('Lesson ' + clip(k, 30) + ' hint count is malformed.');
+    }
+    const views = isObj(ws.settings) && ws.settings.savedViews;
+    if (views !== undefined && (!Array.isArray(views) || views.length > 30 || views.some(v => !isObj(v) || typeof v.name !== 'string' || v.name.length > 60 || !isObj(v.filters)))) errs.push('Saved telemetry views are malformed.');
   }
 
   // Process graph for a set of alerted events. Keys are run-scoped: the same GUID in two runs is two processes.
@@ -900,8 +1000,8 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
   }
 
   // ---- Sigma subset export. Only what maps cleanly; everything else is reported, not guessed. ----
-  const SIGMA_LOGSOURCE = { 1: 'process_creation', 11: 'file_event', 22: 'dns_query' };
-  const SIGMA_FIELD = { Image: 'Image', ParentImage: 'ParentImage', User: 'User', IntegrityLevel: 'IntegrityLevel', TargetFilename: 'TargetFilename', QueryName: 'QueryName', ProcessGuid: 'ProcessGuid', ParentProcessGuid: 'ParentProcessGuid', Host: 'Computer' };
+  const SIGMA_LOGSOURCE = { 1: 'process_creation', 11: 'file_event', 13: 'registry_set', 22: 'dns_query' };
+  const SIGMA_FIELD = { Image: 'Image', ParentImage: 'ParentImage', User: 'User', IntegrityLevel: 'IntegrityLevel', TargetFilename: 'TargetFilename', QueryName: 'QueryName', TargetObject: 'TargetObject', Details: 'Details', ProcessGuid: 'ProcessGuid', ParentProcessGuid: 'ParentProcessGuid', Host: 'Computer' };
   const SIGMA_MOD = { equals: '', contains: '|contains', startswith: '|startswith', endswith: '|endswith', exists: '|exists', gt: '|gt', gte: '|gte', lt: '|lt', lte: '|lte' };
   const SIGMA_LEVEL = { informational: 'informational', low: 'low', medium: 'medium', high: 'high' };
   function fnv(str, seed) { let h = seed >>> 0; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h >>> 0; }
@@ -964,8 +1064,413 @@ tbody tr[tabindex]{cursor:pointer}tbody tr[tabindex]:hover td{background:var(--s
   const api = { SCHEMA, SCHEMA_VERSION, LIMITS, HOSTS, HOST_IDS, ATTACK, KINDS, FIELDS, OPERATORS, NUMERIC_OPS, SEVERITIES, DISPOSITIONS, VIRTUAL_START,
     PLError, mulberry32, newNode, validateScenario, generateRun, evaluateRule, evalCond, and3, or3, not3, validateRule, describeLogic, metrics, Runner,
     validateWorkspace, parseWorkspace, starterRuleDraft, beginnerScenario, fixtures, T, F, U,
-    CASE_STATUS, COVERAGE_STATES, migrateWorkspace, evidenceGraph, traceSet, coverage, toSigma, sigmaLiteral, stableUuid };
+    CASE_STATUS, COVERAGE_STATES, EVENT_TYPES, templates, fromTemplate, migrateWorkspace, evidenceGraph, traceSet, coverage, toSigma, sigmaLiteral, stableUuid };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PL = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+</script>
+<script>
+/* PURPLELAB Academy (M5): lesson content, task checks and progress rules.
+ * Task checks read the saved workspace state only. Clicking a button never completes a task by itself. */
+(function (root) {
+  'use strict';
+  const PL = typeof module !== 'undefined' && module.exports ? require('./domain.js') : root.PL;
+  const p = (ws, k) => !!(ws.progress && ws.progress[k]);
+  const conds = node => node.type === 'cond' ? 1 : node.children.reduce((n, c) => n + conds(c), 0);
+  const techCards = sc => sc.nodes.filter(n => PL.KINDS[n.kind] && PL.KINDS[n.kind].attack).length;
+  const evals = ws => ws.evaluations || [];
+
+  const LESSONS = [
+    {
+      id: 'safe-scope', n: 1, title: 'Purple teaming and safe scope',
+      goal: 'Understand the red, blue and purple roles, and exactly what this lab does and does not do.',
+      concept: [
+        'A red team models how an adversary behaves. A blue team watches telemetry and builds detections. Purple teaming is the habit of doing both together: one side describes a behavior, the other checks whether it shows up in the logs and whether a rule catches it, and both improve from the gap.',
+        'PURPLELAB keeps the red side entirely fictional. A technique card is a description, not an action. When a scenario runs, a seeded simulator writes records that look like Windows Sysmon telemetry: a program started, a file was created, a name was looked up. Nothing is executed, nothing touches your computer, and nothing goes over the network.',
+        'That makes the lab safe, and it also sets a limit on what you can conclude. A rule that catches every modeled event here works on these records, generated under these assumptions. It says nothing yet about real attackers, real configurations or real noise. Every page carries the "simulation mode" label so that this is never forgotten, and every export is watermarked the same way.',
+        'In this course you will build scenarios, read telemetry, write and test rules, investigate alerts and report honestly about what you found, including what you could not decide.',
+      ],
+      diagram: [['Model', 'A card describes a behavior in words.'], ['Simulate', 'The seeded simulator writes synthetic records.'], ['Detect', 'Your rule evaluates each record.'], ['Compare', 'Labels show what the rule caught and missed.'], ['Improve', 'Change the rule or the scenario and repeat.']],
+      tasks: [
+        { id: 'scope', manual: true, text: 'Read the simulation-mode label and the scope above. Mark this done when you can say what a card does and does not do.' },
+        { id: 'own-scenario', text: 'Create a scenario of your own in Scenario Studio (New, Duplicate or From template).', check: ws => ws.scenarios.some(s => s.id !== 'sc-beginner') },
+      ],
+      hints: ['Open Scenario Studio from the left menu.', 'Use New for an empty scenario, Duplicate to copy the current one, or pick a template under "From template".', 'Your new scenario is saved automatically; it appears in the Scenario list.'],
+      expected: 'A second scenario appears in the Scenario list.',
+      trouble: 'If nothing appears, check the header: it says whether the last save worked.',
+      quiz: [
+        { q: 'What does a technique card in PURPLELAB do when a scenario runs?', options: ['Runs the technique on a lab machine', 'Generates labeled synthetic records that look like telemetry', 'Downloads a test tool', 'Changes your registry'], answer: 1, why: 'Cards only describe behavior. The simulator turns them into inert records.' },
+        { q: 'What best describes purple teaming?', options: ['Red and blue teams work separately and never share results', 'People who model attacks and people who detect them work together to test and improve detections', 'Only the red team writes the report', 'A brand of security tool'], answer: 1, why: 'The value comes from closing the loop between modeled behavior and detection.' },
+        { q: 'Your rule catches every modeled event in a run. What can you conclude?', options: ['It will catch real attackers', 'It works on these synthetic records under these assumptions', 'Your production coverage is 100%', 'The rule has no false positives anywhere'], answer: 1, why: 'Synthetic results are a teaching signal, not proof of real-world coverage.' },
+      ],
+    },
+    {
+      id: 'attack-basics', n: 2, title: 'Reading ATT&CK tactics and techniques',
+      goal: 'Read tactics and techniques, and map a fictional scenario to them carefully.',
+      concept: [
+        'MITRE ATT&CK is a knowledge base of adversary behavior. Tactics are the goals, such as Discovery or Execution. Techniques are the ways those goals are reached, such as System Information Discovery (T1082). One technique can serve more than one tactic.',
+        'ATT&CK is a vocabulary, not a list of commands. In this lab a card carries a technique ID as a pedagogical mapping: it tells you which behavior the card is meant to represent. It does not prove that any single record is that technique.',
+        'That distinction matters in real work. A single process-creation event for a program named "TaskLister" is just a process starting. It only becomes evidence of process discovery when context supports it: who started it, from where, what happened around it. Good analysts write "consistent with T1057", not "T1057 observed", until the context is there.',
+        'Open the ATT&CK subset page to see the five techniques used here, their tactics, and links to the official pages.',
+      ],
+      diagram: [['Tactic', 'The adversary’s goal, e.g. Discovery.'], ['Technique', 'How the goal is reached, e.g. T1083.'], ['Card', 'A fictional model mapped to it.'], ['Records', 'Synthetic events the card emits.'], ['Context', 'What turns a record into evidence.']],
+      tasks: [
+        { id: 'open-technique', text: 'Open a technique on the ATT&CK subset page.', check: ws => p(ws, 'viewedAttack') },
+        { id: 'map-t1083', text: 'Add a File discovery model card (T1083) to one of your scenarios.', check: ws => ws.scenarios.some(s => s.nodes.some(n => n.kind === 'discovery_files')) },
+      ],
+      hints: ['Click any technique in the ATT&CK subset list.', 'In Scenario Studio, find "File discovery model" under Discovery in the card palette.', 'Drag it onto the canvas, or select a card and press the palette card’s Add button.'],
+      expected: 'A card labelled T1083 is in one of your scenarios.',
+      trouble: 'Editing the beginner scenario is fine too. Undo is available if you change your mind.',
+      quiz: [
+        { q: 'Which is a tactic?', options: ['T1082', 'Discovery', 'ExampleApp.exe', 'Event ID 1'], answer: 1, why: 'Discovery is a goal; T1082 is a technique under it.' },
+        { q: 'A single process-creation event named TaskLister.exe appears. What is the honest statement?', options: ['T1057 confirmed', 'Consistent with process discovery; needs context', 'Malware detected', 'Nothing can ever be said'], answer: 1, why: 'One generic event does not establish a technique.' },
+        { q: 'Can one technique belong to more than one tactic?', options: ['Yes', 'No'], answer: 0, why: 'ATT&CK allows a technique to serve several tactics.' },
+      ],
+    },
+    {
+      id: 'sysmon-process', n: 3, title: 'Sysmon process events',
+      goal: 'Read process-creation records and follow parent-child relationships.',
+      concept: [
+        'Sysmon is a Windows tool that writes activity to the event log. Event ID 1 is process creation: which program started (Image), which program started it (ParentImage), who ran it (User), and stable identifiers for both processes (ProcessGuid and ParentProcessGuid).',
+        'Process GUIDs are better than process IDs for linking events. A PID is reused by the operating system; a GUID is unique for the life of the process. In Telemetry Explorer the lineage view walks ParentProcessGuid back through earlier records to build the chain.',
+        'Sometimes the chain stops early. The parent may have started before collection began, or its record may be missing. PURPLELAB shows that honestly as "parent not observed in this telemetry" and keeps the parent’s image from the child’s ParentImage field. Unknown is not the same as absent.',
+        'Sysmon is a telemetry source, not a detection system, and what it records depends on its configuration. The records here only resemble its fields; they are not real Windows events.',
+      ],
+      diagram: [['Parent', 'DocViewer.exe (not observed)'], ['Process', 'ExampleApp.exe, event 1'], ['Child', 'TaskLister.exe, event 1'], ['Link', 'ParentProcessGuid = parent’s ProcessGuid']],
+      tasks: [
+        { id: 'inspect', text: 'Run a scenario and inspect an event in Telemetry Explorer.', check: ws => p(ws, 'inspectedEvent') },
+        { id: 'unknown-parent', text: 'Find an event whose parent was not observed in the telemetry.', check: ws => p(ws, 'sawUnknownParent') },
+      ],
+      hints: ['Run the beginner scenario in Scenario Studio, then open Telemetry Explorer.', 'Filter by card "System info discovery model" and select an event.', 'Look at Process lineage: the document viewer is shown as not observed.'],
+      expected: 'The lineage view shows a line starting with "? Parent not observed".',
+      trouble: 'If the table is empty, the run has not emitted events yet: press Run or Step.',
+      quiz: [
+        { q: 'Which Sysmon event ID is process creation in this lab?', options: ['1', '11', '13', '22'], answer: 0, why: '11 is file creation, 13 registry value set, 22 DNS query.' },
+        { q: 'Why prefer ProcessGuid over PID to link events?', options: ['It is shorter', 'PIDs are reused; GUIDs are unique per process', 'GUIDs show the user name', 'PIDs are encrypted'], answer: 1, why: 'Reuse makes PID-only correlation unreliable.' },
+        { q: 'The parent of a process is not in the telemetry. What does that mean?', options: ['The parent did not exist', 'Its record is unknown to us; it may have started before collection or been missed', 'The child is malicious', 'Sysmon is broken'], answer: 1, why: 'Missing data is unknown, not evidence of absence.' },
+      ],
+    },
+    {
+      id: 'build-replay', n: 4, title: 'Build and replay a scenario',
+      goal: 'Assemble a scenario from cards, validate it, and replay it deterministically.',
+      concept: [
+        'A scenario is a graph of cards from Start to End. Connections set the order of steps; they never mean network access. Validation rejects loops, cards that cannot be reached from Start, cards that never lead to End, and scenarios that would emit more than 10,000 events.',
+        'Every run uses a seed. The same scenario and seed produce exactly the same events, apart from generated run IDs and wall-clock times. That makes experiments repeatable: change one thing, rerun, and compare.',
+        'The run controls work on a virtual clock. Run plays it at the chosen speed. Pause freezes the clock. Step emits exactly one event and moves the clock to it. Stop cancels everything still scheduled, and a stopped run never emits again.',
+        'Save revision records a version of the scenario separately from the runs made from it. Each run keeps a snapshot of the exact scenario and seed it used.',
+      ],
+      diagram: [['Cards', 'Add and connect from Start to End.'], ['Validate', 'No loops, all reachable, within budget.'], ['Seed', 'Same seed, same events.'], ['Run', 'Virtual clock: play, pause, step, stop.'], ['Snapshot', 'Each run keeps its exact scenario.']],
+      tasks: [
+        { id: 'saved-revision', text: 'Change a scenario and press Save revision.', check: ws => ws.scenarios.some(s => !!s.savedAt) },
+        { id: 'finished-run', text: 'Let a run finish.', check: ws => ws.runs.some(r => r.status === 'done') },
+        { id: 'replay', text: 'Run the same scenario with the same seed twice to completion.', check: ws => ws.runs.some((a, i) => a.status === 'done' && ws.runs.some((b, j) => j !== i && b.status === 'done' && b.scenarioId === a.scenarioId && b.seed === a.seed)) },
+      ],
+      hints: ['Validate shows problems in the inspector before you run.', 'New run starts a fresh run with the current seed; set Speed to 200× to finish quickly.', 'Compare the two runs in Telemetry Explorer: the event list is the same.'],
+      expected: 'Two finished runs of the same scenario and seed show identical events.',
+      trouble: 'If Run is blocked, read the validation list in the inspector.',
+      quiz: [
+        { q: 'What does Step do?', options: ['Skips to the end', 'Emits exactly one event and leaves the run paused', 'Restarts the run', 'Emits one card’s events'], answer: 1, why: 'Step is one event at a time.' },
+        { q: 'You run the same scenario with the same seed twice. What changes?', options: ['The events', 'Only run IDs and wall-clock times', 'The alerts', 'Everything'], answer: 1, why: 'Runs are deterministic apart from generated IDs and times.' },
+        { q: 'What does a connection between two cards mean?', options: ['A network connection', 'Order of steps', 'Shared credentials', 'A file transfer'], answer: 1, why: 'Connections only set order.' },
+      ],
+    },
+    {
+      id: 'filtering', n: 5, title: 'Logs and filtering',
+      goal: 'Narrow a stream of events to what matters and keep useful views.',
+      concept: [
+        'A run produces a mix of modeled activity and normal background traffic. Filtering is how you find signal: by event type, host, scenario card or any text in a field value.',
+        'Pause view freezes what you see while a run keeps going, so rows do not move under you. New events are counted and shown again when you resume.',
+        'Training labels say which records the scenario meant as modeled-suspicious and which as benign. They are hidden by default and never available to rules. Turning them on is a training view: use it to check whether your filter really isolates what you think it does.',
+        'A saved view remembers a set of filters under a name so you can return to it on later runs. A filter is for looking; a rule is for deciding. A good filter is often the first draft of a rule.',
+      ],
+      diagram: [['Stream', 'All events of a run.'], ['Filter', 'Type, host, card, text.'], ['Check', 'Training labels, hidden from rules.'], ['Save', 'Keep the view by name.']],
+      tasks: [
+        { id: 'saved-view', text: 'Save a telemetry view with at least one filter.', check: ws => Array.isArray(ws.settings.savedViews) && ws.settings.savedViews.some(v => Object.values(v.filters).some(Boolean)) },
+        { id: 'labels', text: 'Turn on training labels to check what your filter shows.', check: ws => p(ws, 'showedLabels') },
+      ],
+      hints: ['In Telemetry Explorer, choose an event type or type text in the search box.', 'Press "Save view", give it a name and confirm.', 'Tick "Show training labels" and look at the Label column.'],
+      expected: 'Your view appears in the Saved views list.',
+      trouble: 'A view with no filters is not saved: pick at least one filter first.',
+      quiz: [
+        { q: 'Can a detection rule read the training labels?', options: ['Yes', 'No'], answer: 1, why: 'Labels are ground truth for scoring; rules never see them.' },
+        { q: 'What does Pause view do?', options: ['Pauses the run', 'Freezes the table while the run continues', 'Deletes events', 'Exports events'], answer: 1, why: 'The run is controlled in Scenario Studio; the view only freezes the display.' },
+        { q: 'What is the main difference between a filter and a rule?', options: ['None', 'A filter helps you look; a rule decides and raises alerts', 'Filters are faster', 'Rules cannot use text'], answer: 1, why: 'Rules are evaluated, versioned, pinned to runs and tested.' },
+      ],
+    },
+    {
+      id: 'visual-rules', n: 6, title: 'Write detection logic visually',
+      goal: 'Build a rule from typed conditions, save a version and test it.',
+      concept: [
+        'A rule here is a tree of conditions: a field, an operator, a value. Groups combine conditions with AND (all must match) or OR (any can match), and NOT inverts a condition or group. There is no code to write and nothing is evaluated as code.',
+        'Every rule has an event scope. A process rule only applies to event 1; other events are simply out of scope.',
+        'Edits stay in a draft. Saving creates a numbered version that never changes again. Runs pin the latest saved version of each enabled rule when they start, so later edits never rewrite past results.',
+        'Testing a saved version on a labeled dataset gives true and false positives and negatives. The training fixture is for building; the held-out fixture is for checking you did not just memorise the training data.',
+      ],
+      diagram: [['Field', 'e.g. ParentImage'], ['Operator', 'e.g. ends with'], ['Value', 'e.g. DocViewer.exe'], ['Group', 'AND / OR / NOT'], ['Version', 'Saved, immutable, pinned by runs']],
+      tasks: [
+        { id: 'two-conditions', text: 'Save a rule version with at least two conditions.', check: ws => ws.rules.some(r => r.versions.some(v => conds(v.rule.root) >= 2)) },
+        { id: 'tested', text: 'Test a saved version on the training fixture.', check: ws => evals(ws).some(e => e.datasetId === 'fx-train') },
+      ],
+      hints: ['In Detection Studio press "+ Condition".', 'Choose ParentImage, "ends with" and type DocViewer.exe.', 'Press "Save as v…", then pick that version under Rule test and press Run test.'],
+      expected: 'The test shows a confusion matrix and the result is recorded for coverage.',
+      trouble: 'Drafts can be tested but are not recorded. Save a version first.',
+      quiz: [
+        { q: 'Image ends with "ExampleApp.exe" AND ParentImage ends with "DocViewer.exe". The event’s parent is SoftwareCenter.exe. Result?', options: ['true', 'false', 'unknown'], answer: 1, why: 'One part is false, so AND is false.' },
+        { q: 'You edit a rule after a run started. What happens to that run’s alerts?', options: ['They are recomputed', 'They keep the version pinned at start', 'They are deleted', 'They switch to the draft'], answer: 1, why: 'Runs pin versions so results stay explainable.' },
+        { q: 'Why test on a held-out fixture too?', options: ['It is bigger', 'To check the rule is not tuned only to the training examples', 'It has no labels', 'It is faster'], answer: 1, why: 'Held-out data guards against overfitting.' },
+      ],
+    },
+    {
+      id: 'false-positives', n: 7, title: 'Reduce false positives',
+      goal: 'Use version comparison to cut false positives without losing what matters.',
+      concept: [
+        'The starter rule flags every start of ExampleApp.exe. The software center and users start it too, so the rule fires on benign lookalikes: false positives.',
+        'Precision is TP / (TP + FP): of what the rule flagged, how much was meant to be flagged. Recall is TP / (TP + FN): of what should be flagged, how much was caught. When a denominator is zero the value is N/A, never 100%.',
+        'Adding context, such as the parent process, usually raises precision. It can also lower recall, or turn some results into unknown when the context field is missing. Compare versions on the same dataset and read every number, not just one.',
+        'Write down why a benign case looks similar in the rule’s false-positive notes. That note travels with the rule into alerts and reports.',
+      ],
+      diagram: [['v1', 'Image only: many FPs'], ['Compare', 'Same dataset, side by side'], ['v2', 'Image + ParentImage'], ['Check', 'Precision up? Recall kept? Unknowns?']],
+      tasks: [
+        { id: 'fewer-fp', text: 'Record tests of two versions of one rule on the same dataset where the later version has fewer false positives.', check: ws => evals(ws).some(a => evals(ws).some(b => a.ruleId === b.ruleId && a.datasetId === b.datasetId && b.version > a.version && b.fp < a.fp)) },
+        { id: 'holdout', text: 'Test a saved version on the held-out fixture.', check: ws => evals(ws).some(e => e.datasetId === 'fx-holdout') },
+      ],
+      hints: ['Test v1 on the training fixture, then v2 on the same fixture.', 'Use Compare versions to see which events changed outcome.', 'Switch the dataset to the held-out fixture and test again.'],
+      expected: 'The coverage page lists both tests; the later one has fewer FPs.',
+      trouble: 'Only saved versions are recorded. The dataset must be the same for both tests.',
+      quiz: [
+        { q: 'A rule has TP 8, FP 2. What is its precision?', options: ['20%', '80%', '100%', 'N/A'], answer: 1, why: '8 / (8 + 2) = 80%.' },
+        { q: 'A rule never fires and there are no positives in the data. What is precision?', options: ['100%', '0%', 'N/A'], answer: 2, why: 'The denominator is zero, so it is not defined.' },
+        { q: 'Adding a ParentImage condition makes some results unknown. Why?', options: ['A bug', 'Some events are missing ParentImage, so the condition cannot be decided', 'The rule is disabled', 'Sigma requires it'], answer: 1, why: 'Missing data gives unknown, not false.' },
+      ],
+    },
+    {
+      id: 'investigate', n: 8, title: 'Investigate a multi-event alert',
+      goal: 'Group alerts into a case, trace the evidence and write a balanced hypothesis.',
+      concept: [
+        'An alert means a rule matched. It does not mean an intent. Before a disposition, look at the exact record, the rule version that matched, and the activity around it.',
+        'A case groups related alerts. The evidence graph joins their processes by GUID: parents, children, and parents that were never observed. Selecting a process highlights everything upstream and downstream of it.',
+        'The timeline orders events in virtual time. Order in time is context, not proof of cause: two things close together may be unrelated.',
+        'Write a hypothesis and at least one benign explanation you considered. A good case says what would change your mind.',
+      ],
+      diagram: [['Alert', 'Rule vN matched one record'], ['Case', 'Related alerts together'], ['Graph', 'Parents, children, unknowns'], ['Hypothesis', 'And benign alternatives'], ['Disposition', 'Benign, suspicious, needs more']],
+      tasks: [
+        { id: 'case-two', text: 'Put at least two alerts in one case.', check: ws => (ws.cases || []).some(c => c.alertRefs.length >= 2) },
+        { id: 'case-reasoning', text: 'Write a hypothesis and a benign alternative in that case.', check: ws => (ws.cases || []).some(c => c.alertRefs.length >= 2 && c.hypothesis.trim() && c.alternatives.trim()) },
+        { id: 'triage', text: 'Set a disposition and a note on an alert.', check: ws => ws.runs.some(r => r.alerts.some(a => a.disposition !== 'new' && a.notes.trim())) },
+      ],
+      hints: ['Open an alert, choose "New case from this alert", press Add to case.', 'Open another alert and add it to the same case.', 'In SOC cases, select a process in the graph to trace it.'],
+      expected: 'The case shows two linked alerts, a graph and your reasoning.',
+      trouble: 'No alerts? Enable a rule with a saved version and run a scenario.',
+      quiz: [
+        { q: 'A rule matched. What do you know for sure?', options: ['The activity was malicious', 'The record met the rule’s conditions', 'The user is compromised', 'Nothing'], answer: 1, why: 'A match is a fact about the record and the rule, not about intent.' },
+        { q: 'Two events are one second apart. Did the first cause the second?', options: ['Yes', 'Not necessarily; time order is context, not proof', 'Only on the same host', 'Only if both alerted'], answer: 1, why: 'Use process links and other evidence, not timing alone.' },
+        { q: 'What makes a hypothesis stronger?', options: ['Ignoring benign explanations', 'Stating benign alternatives and what would change your mind', 'More alerts', 'A higher severity'], answer: 1, why: 'Balanced reasoning avoids confirmation bias.' },
+      ],
+    },
+    {
+      id: 'missing-telemetry', n: 9, title: 'Missing telemetry and inconclusive results',
+      goal: 'Recognise when data is missing and report it as inconclusive, not as clean.',
+      concept: [
+        'Real telemetry has gaps: a field is not collected, a log is dropped, a sensor starts late. The dropout setting removes fields at random so you can practise this.',
+        'When a condition needs a field that is missing, its result is unknown. AND is false if any part is false; otherwise unknown if any part is unknown. OR is true if any part is true; otherwise unknown if any part is unknown. NOT keeps unknown. "exists" is always true or false.',
+        'Unknown results are counted as inconclusive and kept out of precision and recall. They are never turned into a negative. A run with many inconclusive results has not shown that nothing happened; it has shown that you could not tell.',
+        'In a report, say how many results were inconclusive and why.',
+      ],
+      diagram: [['Field missing', 'ParentImage not in record'], ['Condition', '? unknown'], ['AND', 'false if any false, else unknown'], ['Metrics', 'Inconclusive, kept separate'], ['Report', 'Say what you could not decide']],
+      tasks: [
+        { id: 'dropout-run', text: 'Run a scenario with telemetry dropout of 20% or more.', check: ws => ws.runs.some(r => r.events.length && r.scenarioSnapshot && (r.scenarioSnapshot.settings.dropout || 0) >= 20) },
+        { id: 'inconclusive-test', text: 'Record a rule test that has inconclusive results.', check: ws => evals(ws).some(e => e.incPos + e.incNeg > 0) },
+        { id: 'explain', manual: true, text: 'In your own words (for example in a case note), explain why inconclusive is not the same as clean. Mark done when written.' },
+      ],
+      hints: ['Select no card in Scenario Studio to see scenario settings, and set dropout to 20.', 'Or use the Multi-stage SOC exercise template, which already has 20% dropout.', 'Test a version that uses ParentImage: missing values show as inconclusive.'],
+      expected: 'The test result shows a non-zero inconclusive count.',
+      trouble: 'A rule that only uses Image rarely becomes unknown, because dropout removes ParentImage from process events.',
+      quiz: [
+        { q: 'false AND unknown = ?', options: ['true', 'false', 'unknown'], answer: 1, why: 'Any false part makes AND false.' },
+        { q: 'true AND unknown = ?', options: ['true', 'false', 'unknown'], answer: 2, why: 'It could go either way, so unknown.' },
+        { q: 'How are inconclusive results counted?', options: ['As true negatives', 'As false negatives', 'Separately, outside precision and recall'], answer: 2, why: 'They are reported, not hidden in the rates.' },
+      ],
+    },
+    {
+      id: 'coverage-report', n: 10, title: 'Measure coverage and communicate findings',
+      goal: 'Read evidence-based coverage and export an honest report.',
+      concept: [
+        'The coverage page shows, per technique, what this workspace actually exercised: simulated, telemetry available, rule tested, detected, missed or inconclusive. Each state comes from runs, alerts and recorded tests, with counts and their scope. There is no single coverage percentage, on purpose.',
+        'A report is for someone who was not there. It needs the scope, the exact rule versions, the source records behind each claim, what was inconclusive, and the limitations.',
+        'Every PURPLELAB report is watermarked as synthetic training data and can redact user names and host names before you share it.',
+      ],
+      diagram: [['Evidence', 'Runs, alerts, tests'], ['Coverage', 'States with counts'], ['Report', 'Scope, versions, sources'], ['Redact', 'Users and hosts'], ['Share', 'Watermarked as synthetic']],
+      tasks: [
+        { id: 'coverage', text: 'Open the coverage page and review a technique.', check: ws => p(ws, 'viewedCoverage') },
+        { id: 'report', text: 'Export a report from the Reports page.', check: ws => p(ws, 'reportExported') },
+      ],
+      hints: ['Click a technique cell on the Coverage page to see its evidence.', 'On Reports choose a scope, check the preview, then Download or Copy.'],
+      expected: 'A report file with the synthetic-data watermark.',
+      trouble: 'If downloads are blocked here, use Copy and paste the HTML into a file.',
+      quiz: [
+        { q: 'Why is there no single coverage percentage?', options: ['It is hard to compute', 'It would hide what was actually tested and on what data', 'ATT&CK forbids it', 'It is always 100%'], answer: 1, why: 'Counts with their scope are honest; a percentage invites over-reading.' },
+        { q: 'A technique shows "detected". What does that mean here?', options: ['Real attacks using it will be caught', 'At least one modeled event for it raised an alert in a run', 'A rule is tagged with it', 'It is in the catalogue'], answer: 1, why: 'It is a statement about this workspace’s synthetic runs.' },
+        { q: 'Which belongs in a shareable report?', options: ['Only the successes', 'Scope, rule versions, source records, inconclusive results and limitations', 'Raw data without labels', 'Nothing about the method'], answer: 1, why: 'A reader must be able to check every claim.' },
+      ],
+    },
+    {
+      id: 'capstone', n: 12, title: 'Capstone: your own exercise',
+      goal: 'Design a scenario, detect it, investigate it and report on it on your own.',
+      concept: [
+        'Put everything together without step-by-step guidance. Build your own scenario with at least two technique cards and some benign activity, choose a seed, and run it to the end.',
+        'Write a new rule (not the starter), save a version and test it on labeled data. Group the alerts it raises into a case, trace the evidence, write a hypothesis, the benign alternatives you considered and a recommendation, and close the case.',
+        'Finish by exporting a report scoped to that case, with user names redacted. Read it as if you were the person receiving it.',
+      ],
+      diagram: [['Design', 'Your scenario'], ['Detect', 'Your rule, tested'], ['Investigate', 'Your case, closed'], ['Report', 'Scoped to the case']],
+      tasks: [
+        { id: 'cap-scenario', text: 'A scenario of yours (not the beginner one) with at least two technique cards, saved and run to completion.', check: ws => ws.scenarios.some(s => s.id !== 'sc-beginner' && s.savedAt && techCards(s) >= 2 && ws.runs.some(r => r.scenarioId === s.id && r.status === 'done')) },
+        { id: 'cap-rule', text: 'A rule other than the starter, with a saved version that has been tested.', check: ws => ws.rules.some(r => r.id !== 'rule-starter' && r.versions.length && evals(ws).some(e => e.ruleId === r.id)) },
+        { id: 'cap-case', text: 'A closed case with a hypothesis, alternatives and a recommendation.', check: ws => (ws.cases || []).some(c => c.status === 'closed' && c.alertRefs.length && c.hypothesis.trim() && c.alternatives.trim() && c.recommendation.trim()) },
+        { id: 'cap-report', text: 'A report exported with a case as its scope.', check: ws => p(ws, 'reportExportedCase') },
+      ],
+      hints: ['Start from a template if you like, then change it so it is yours.', 'Tag the rule with the techniques it is meant for.', 'The Reports page lets you pick a case as the scope.'],
+      expected: 'All four parts are present in your workspace.',
+      trouble: 'Each part is checked from what is saved, so the order does not matter.',
+      quiz: [
+        { q: 'Which is the most honest summary of a capstone result?', options: ['"We detect T1082."', '"On our synthetic scenario (seed 42), rule X v2 alerted on 4 of 4 modeled events; 2 results were inconclusive."', '"Coverage 100%."', '"No threats found."'], answer: 1, why: 'Scope, version, counts and unknowns.' },
+        { q: 'Where should the benign explanations go?', options: ['Nowhere', 'In the case and the report', 'Only in your head', 'In the rule title'], answer: 1, why: 'Readers need to see what you ruled out and why.' },
+        { q: 'What does the synthetic watermark protect against?', options: ['Nothing', 'Someone mistaking training results for real telemetry', 'Copying', 'Viruses'], answer: 1, why: 'It keeps simulated evidence from being presented as real.' },
+      ],
+    },
+  ];
+  const LOCKED = [{ n: 11, title: 'Import authorized lab Sysmon data (optional)', why: 'Needs the read-only authorized import mode, planned for milestone M7. Not available in this build.' }];
+
+  function lessonState(ws, lesson) {
+    const rec = (ws.academy && ws.academy.lessons[lesson.id]) || { manual: [], quizAttempts: [], hints: 0 };
+    const tasks = lesson.tasks.map(t => ({ id: t.id, text: t.text, manual: !!t.manual, done: t.manual ? rec.manual.includes(t.id) : !!t.check(ws) }));
+    const best = rec.quizAttempts.reduce((m, a) => Math.max(m, a.score), -1);
+    const passMark = lesson.quiz.length - 1;
+    const quizPassed = best >= passMark;
+    return { tasks, tasksDone: tasks.filter(t => t.done).length, best: best < 0 ? null : best, attempts: rec.quizAttempts.length, passMark, quizPassed, hints: rec.hints || 0,
+      done: tasks.every(t => t.done) && quizPassed };
+  }
+  function gradeQuiz(lesson, answers) {
+    if (!Array.isArray(answers) || answers.length !== lesson.quiz.length) throw new Error('Answer every question.');
+    const results = lesson.quiz.map((q, i) => ({ correct: answers[i] === q.answer, answer: q.answer, why: q.why }));
+    return { score: results.filter(r => r.correct).length, total: lesson.quiz.length, results };
+  }
+  const words = l => l.concept.join(' ').split(/\s+/).length;
+
+  const api = { LESSONS, LOCKED, lessonState, gradeQuiz, words };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PLAcademy = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+</script>
+<script>
+/* PURPLELAB reports (M8 slice): evidence-based HTML and JSON exports with a synthetic-data watermark and redaction.
+ * The HTML contains no scripts; every value is escaped. */
+(function (root) {
+  'use strict';
+  const PL = typeof module !== 'undefined' && module.exports ? require('./domain.js') : root.PL;
+  const WATERMARK = 'SYNTHETIC TRAINING DATA. Generated by the PURPLELAB simulator. Not real telemetry and not evidence about any real system.';
+  const LIMITATIONS = [
+    'All events are synthetic and were generated by a seeded simulator from fictional scenario cards. Nothing was executed.',
+    'Detection results describe these records only. They are not evidence of real-world detection coverage.',
+    'ATT&CK mappings from scenario cards are pedagogical; a generic event alone does not establish a technique.',
+    'Inconclusive results (missing data) are reported separately and were not counted as negatives.',
+    'Metrics are computed on small labeled teaching fixtures and are not production effectiveness.',
+  ];
+  const esc = s => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const pct = (a, b) => b ? (a / b * 100).toFixed(1).replace(/\.0$/, '') + '% (' + a + '/' + b + ')' : 'N/A (0/0)';
+
+  function makeRedactor(events, opts) {
+    const map = new Map();
+    if (opts.users) { let i = 0; for (const e of events) { const u = e.fields.User; if (u && !map.has(u)) map.set(u, 'USER-' + (++i)); } }
+    if (opts.hosts) { let i = 0; for (const e of events) if (e.host && !map.has(e.host)) map.set(e.host, 'HOST-' + (++i)); }
+    const pairs = [...map.entries()].sort((a, b) => b[0].length - a[0].length);
+    const text = s => { let out = String(s); for (const [k, v] of pairs) { out = out.split(k).join(v); const j = JSON.stringify(k).slice(1, -1); if (j !== k) out = out.split(j).join(v); } return out; };
+    return { text, count: map.size };
+  }
+
+  function buildReport(ws, opts) {
+    opts = Object.assign({ scope: 'workspace', caseId: null, runId: null, redact: { users: true, hosts: false }, includeRaw: true, title: '' }, opts || {});
+    let runs = ws.runs.slice(), alerts = [], kase = null, scopeText;
+    if (opts.scope === 'case') {
+      kase = (ws.cases || []).find(c => c.id === opts.caseId);
+      if (!kase) throw new Error('Pick a case for this report.');
+      const refs = new Set(kase.alertRefs.map(r => r.runId + '|' + r.alertId));
+      runs = ws.runs.filter(r => kase.alertRefs.some(x => x.runId === r.id));
+      runs.forEach(r => r.alerts.forEach(a => { if (refs.has(r.id + '|' + a.id)) alerts.push({ a, r }); }));
+      scopeText = 'Case "' + kase.title + '" (' + kase.alertRefs.length + ' alerts)';
+    } else if (opts.scope === 'run') {
+      const run = ws.runs.find(r => r.id === opts.runId);
+      if (!run) throw new Error('Pick a run for this report.');
+      runs = [run]; run.alerts.forEach(a => alerts.push({ a, r: run }));
+      scopeText = 'Run ' + run.id + ' of "' + run.scenarioTitle + '"';
+    } else {
+      runs.forEach(r => r.alerts.forEach(a => alerts.push({ a, r })));
+      scopeText = 'Whole workspace (' + runs.length + ' runs)';
+    }
+    const allEvents = runs.flatMap(r => r.events);
+    const red = makeRedactor(allEvents, opts.redact || {});
+    const R = red.text;
+    const ruleKeys = new Map();
+    runs.forEach(r => r.pinned.forEach(p => { const k = p.ruleId + '@' + p.version; if (!ruleKeys.has(k)) ruleKeys.set(k, p); }));
+    const ruleIds = new Set([...ruleKeys.values()].map(p => p.ruleId));
+    const evaluations = (ws.evaluations || []).filter(e => ruleIds.has(e.ruleId));
+    const cov = PL.coverage({ runs, rules: ws.rules, evaluations });
+    const sourceIds = new Set(alerts.flatMap(x => x.a.event_ids.map(id => x.r.id + '|' + id)));
+    const sources = [];
+    runs.forEach(r => r.events.forEach(e => { if (sourceIds.has(r.id + '|' + e.id)) sources.push({ run: r.id, id: e.id, timestamp: e.timestamp, host: R(e.host), event_id: e.event_id, provenance: e.provenance, warnings: e.warnings,
+      fields: Object.fromEntries(Object.entries(e.fields).map(([k, v]) => [k, R(v)])), process_guid: e.process_guid, parent_guid: e.parent_guid, raw: opts.includeRaw ? R(e.raw) : undefined }); }));
+    const data = {
+      schema: 'purplelab.report', schemaVersion: 1, watermark: WATERMARK, generatedAt: new Date().toISOString(), title: opts.title || ('PURPLELAB report: ' + scopeText),
+      scope: { kind: opts.scope, description: scopeText }, redaction: { users: !!(opts.redact || {}).users, hosts: !!(opts.redact || {}).hosts, valuesReplaced: red.count }, provenance: 'synthetic',
+      case: kase ? { title: kase.title, status: kase.status, hypothesis: R(kase.hypothesis), alternatives: R(kase.alternatives), recommendation: R(kase.recommendation), notes: R(kase.notes) } : null,
+      runs: runs.map(r => ({ id: r.id, scenario: r.scenarioTitle, scenarioRevision: r.scenarioRevision, scenarioEdited: !!r.scenarioEdited, seed: r.seed, status: r.status, events: r.events.length, planned: r.planned,
+        dropoutPercent: r.scenarioSnapshot ? r.scenarioSnapshot.settings.dropout || 0 : null, background: r.scenarioSnapshot ? r.scenarioSnapshot.settings.background || 0 : null,
+        rulesPinned: r.pinned.map(p => p.rule.title + ' v' + p.version), ruleResults: r.ruleStats || {} })),
+      rules: [...ruleKeys.values()].map(p => ({ id: p.ruleId, version: p.version, title: p.rule.title, severity: p.rule.severity, attack: p.rule.attack, eventScope: p.rule.eventIds, logic: PL.describeLogic(p.rule.root), falsePositiveNotes: p.rule.fpNotes })),
+      evaluations: evaluations.map(e => ({ rule: e.ruleTitle + ' v' + e.version, dataset: e.datasetTitle || e.datasetId, at: e.at, tp: e.tp, fp: e.fp, fn: e.fn, tn: e.tn, inconclusive: e.incPos + e.incNeg, labeled: e.n,
+        precision: pct(e.tp, e.tp + e.fp), recall: pct(e.tp, e.tp + e.fn) })),
+      alerts: alerts.map(({ a, r }) => { const e = r.events.find(x => x.id === a.event_ids[0]); return { id: a.id, run: r.id, rule: a.rule_title + ' v' + a.rule_version, severity: a.severity, disposition: a.disposition, notes: R(a.notes), eventIds: a.event_ids,
+        host: e ? R(e.host) : null, timestamp: e ? e.timestamp : null, why: a.trace.filter(t => t.kind === 'cond').map(t => (t.negate ? 'NOT ' : '') + t.field + ' ' + PL.OPERATORS[t.op] + (t.op === 'exists' ? '' : ' "' + t.value + '"') + ' → ' + ({ T: 'true', F: 'false', U: 'unknown' })[t.r] + ' (actual: ' + (t.actual === null ? 'missing' : R(t.actual)) + ')') }; }),
+      coverage: Object.values(cov).map(c => ({ technique: c.id, state: c.status, modeledEvents: c.events, alerted: c.detected, missed: c.missed, inconclusive: c.inconclusive, notEvaluated: c.unevaluated, recordedTests: c.evaluations.length })),
+      sources, limitations: LIMITATIONS,
+    };
+    return { data, json: JSON.stringify(data, null, 2), html: renderHtml(data) };
+  }
+
+  function table(head, rows) {
+    return '<table><thead><tr>' + head.map(h => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
+      (rows.length ? rows.map(r => '<tr>' + r.map(c => '<td>' + esc(c) + '</td>').join('') + '</tr>').join('') : '<tr><td colspan="' + head.length + '">None.</td></tr>') + '</tbody></table>';
+  }
+  function renderHtml(d) {
+    const css = 'body{font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#1b1f24;background:#fff;margin:0;padding:24px;max-width:1100px}' +
+      'h1{font-size:26px;margin:8px 0}h2{font-size:18px;margin:24px 0 8px;border-bottom:1px solid #d0d7de;padding-bottom:4px}' +
+      '.wm{border:2px solid #b54708;background:#fff4e5;color:#7a2e0e;padding:10px 12px;border-radius:6px;font-weight:600}' +
+      'table{border-collapse:collapse;width:100%;font-size:13px}th,td{border:1px solid #d0d7de;padding:4px 6px;text-align:left;vertical-align:top}th{background:#f6f8fa}' +
+      'pre{background:#f6f8fa;border:1px solid #d0d7de;padding:8px;white-space:pre-wrap;word-break:break-all;font-size:12px}code,.mono{font-family:ui-monospace,Consolas,monospace}.mut{color:#57606a}' +
+      '@media print{.wm{-webkit-print-color-adjust:exact;print-color-adjust:exact}}';
+    const kv = (o) => '<table><tbody>' + Object.entries(o).map(([k, v]) => '<tr><th>' + esc(k) + '</th><td>' + esc(v) + '</td></tr>').join('') + '</tbody></table>';
+    const parts = [
+      '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + esc(d.title) + '</title><style>' + css + '</style></head><body>',
+      '<div class="wm">' + esc(d.watermark) + '</div>',
+      '<h1>' + esc(d.title) + '</h1>',
+      '<p class="mut">Generated ' + esc(d.generatedAt) + ' · Scope: ' + esc(d.scope.description) + ' · Redaction: user names ' + (d.redaction.users ? 'on' : 'off') + ', host names ' + (d.redaction.hosts ? 'on' : 'off') + ' (' + d.redaction.valuesReplaced + ' values replaced)</p>',
+      d.case ? '<h2>Case</h2>' + kv({ Title: d.case.title, Status: d.case.status, Hypothesis: d.case.hypothesis || '(none)', 'Benign alternatives considered': d.case.alternatives || '(none)', Recommendation: d.case.recommendation || '(none)', Notes: d.case.notes || '(none)' }) : '',
+      '<h2>Alerts (' + d.alerts.length + ')</h2>', table(['Alert', 'Rule version', 'Severity', 'Host', 'Virtual time', 'Disposition', 'Analyst notes', 'Why it fired', 'Source events'],
+        d.alerts.map(a => [a.id, a.rule, a.severity, a.host, a.timestamp, a.disposition, a.notes, a.why.join('; '), a.eventIds.join(', ')])),
+      '<p class="mut">A rule match is not proof of malicious intent; see dispositions and notes.</p>',
+      '<h2>Rule versions used</h2>', d.rules.map(r => '<h3>' + esc(r.title) + ' v' + esc(r.version) + '</h3><p class="mut">Severity ' + esc(r.severity) + ' · ATT&amp;CK tags ' + esc(r.attack.join(', ') || 'none') + ' · Event scope ' + esc(r.eventScope.join(', ') || 'all') + '</p><pre>' + esc(r.logic) + '</pre><p class="mut">False-positive notes: ' + esc(r.falsePositiveNotes || 'none') + '</p>').join('') || '<p>None.</p>',
+      '<h2>Recorded rule tests</h2>', table(['Rule', 'Dataset', 'TP', 'FP', 'FN', 'TN', 'Inconclusive', 'Labeled', 'Precision', 'Recall'], d.evaluations.map(e => [e.rule, e.dataset, e.tp, e.fp, e.fn, e.tn, e.inconclusive, e.labeled, e.precision, e.recall])),
+      '<p class="mut">N/A means the denominator is zero. Inconclusive results are kept out of precision and recall.</p>',
+      '<h2>Coverage evidence in scope</h2>', table(['Technique', 'State', 'Modeled events', 'Alerted', 'Missed', 'Inconclusive', 'Not evaluated', 'Recorded tests'], d.coverage.map(c => [c.technique, c.state, c.modeledEvents, c.alerted, c.missed, c.inconclusive, c.notEvaluated, c.recordedTests])),
+      '<h2>Runs</h2>', table(['Run', 'Scenario', 'Revision', 'Seed', 'Status', 'Events', 'Dropout %', 'Rules pinned'], d.runs.map(r => [r.id, r.scenario, r.scenarioRevision + (r.scenarioEdited ? ' + unsaved edits' : ''), r.seed, r.status, r.events + ' of ' + r.planned, r.dropoutPercent, r.rulesPinned.join(', ')])),
+      '<h2>Source records (' + d.sources.length + ')</h2>', d.sources.map(s => '<h3 class="mono">' + esc(s.id) + '</h3><p class="mut">' + esc(s.timestamp) + ' · ' + esc(s.host) + ' · event ' + esc(s.event_id) + ' · provenance ' + esc(s.provenance) + (s.warnings.length ? ' · ' + esc(s.warnings.join(' ')) : '') + '</p>' + (s.raw ? '<pre>' + esc(s.raw) + '</pre>' : kv(s.fields))).join('') || '<p>None.</p>',
+      '<h2>Limitations</h2><ul>' + d.limitations.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>',
+      '<div class="wm">' + esc(d.watermark) + '</div></body></html>',
+    ];
+    return parts.join('\n');
+  }
+
+  const api = { buildReport, WATERMARK, LIMITATIONS, esc };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PLReport = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 </script>
@@ -1007,7 +1512,7 @@ function toast(msg, kind) {
   const d = h('div', { class: kind || '' }, msg), box = $('#toast');
   box.append(d);
   while (box.children.length > 3) box.firstChild.remove();
-  setTimeout(() => d.remove(), kind === 'e' ? 7000 : 4500);
+  setTimeout(() => d.remove(), kind === 'e' ? 7000 : 3500);
 }
 function confirmBox(title, body, okText, danger) {
   return new Promise(res => {
@@ -1028,7 +1533,7 @@ function freshWorkspace() {
   const sc = PL.beginnerScenario(), d = PL.starterRuleDraft();
   return { schema: PL.SCHEMA, schemaVersion: PL.SCHEMA_VERSION, createdAt: nowISO(), scenarios: [sc],
     rules: [{ id: 'rule-starter', enabled: true, draft: clone(d), versions: [{ version: 1, savedAt: nowISO(), rule: clone(d) }] }],
-    runs: [], cases: [], evaluations: [], settings: { reducedMotion: 'system', speed: 20 }, progress: {}, activeScenarioId: sc.id };
+    runs: [], cases: [], evaluations: [], academy: { lessons: {} }, settings: { reducedMotion: 'system', speed: 20, savedViews: [] }, progress: {}, activeScenarioId: sc.id };
 }
 function loadWorkspace() {
   let text = null;
@@ -1090,9 +1595,11 @@ const PAGES = [
   { id: 'cases', ic: 'C', t: 'SOC cases' },
   { id: 'coverage', ic: 'V', t: 'Coverage' },
   { id: 'attack', ic: 'M', t: 'ATT&CK subset' },
+  { id: 'academy', ic: 'L', t: 'Academy' },
+  { id: 'reports', ic: 'R', t: 'Reports' },
   { id: 'workspace', ic: 'W', t: 'Settings & backup' },
 ];
-const LATER = [['Lab manager', 'M7'], ['Academy', 'M5'], ['Reports', 'M8']];
+const LATER = [['Lab manager', 'M7']];
 function renderNav() {
   fill($('#nav'), PAGES.map(p => h('button', { 'aria-current': ui.page === p.id ? 'page' : null, onclick: () => go(p.id), title: p.t },
     h('span', { class: 'ic', 'aria-hidden': 'true' }, p.ic), h('span', { class: 'tx' }, p.t))),
@@ -1101,16 +1608,19 @@ function renderNav() {
       h('span', { class: 'ic', 'aria-hidden': 'true' }, '·'), h('span', { class: 'tx' }, t, h('small', null, 'Not built yet · planned ' + m)))));
 }
 function go(id) { location.hash = id; }
+function focusHeading() { const h1 = document.querySelector('#p-' + ui.page + ' h1'); if (h1) { h1.tabIndex = -1; h1.focus({ preventScroll: true }); } }
 function route() {
   const id = (location.hash || '#home').slice(1);
   ui.page = PAGES.some(p => p.id === id) ? id : 'home';
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.id === 'p-' + ui.page));
   renderNav();
+  if (ui.page !== 'academy') stopNarration();
   render();
   if (ui.page === 'studio') progress('visitedStudio');
+  focusHeading();
 }
 function render() {
-  ({ home: renderHome, studio: renderStudio, telemetry: renderTelemetry, detection: renderDetection, alerts: renderAlerts, cases: renderCases, coverage: renderCoverage, attack: renderAttack, workspace: renderWorkspace })[ui.page]();
+  ({ home: renderHome, studio: renderStudio, telemetry: renderTelemetry, detection: renderDetection, alerts: renderAlerts, cases: renderCases, coverage: renderCoverage, attack: renderAttack, academy: renderAcademy, reports: renderReports, workspace: renderWorkspace })[ui.page]();
 }
 
 // ---------- home ----------
@@ -1143,6 +1653,7 @@ function renderHome() {
         h('div', { class: 'row', style: 'margin-top:14px' },
           h('button', { class: 'pri', onclick: () => { ws.activeScenarioId = (ws.scenarios.find(s => s.id === 'sc-beginner') || ws.scenarios[0]).id; go('studio'); } }, 'Start the guided exercise'),
           h('button', { onclick: () => go(j.find(x => !x[1]) ? j.find(x => !x[1])[2] : 'detection') }, 'Resume where I left off'),
+          h('button', { onclick: () => go('academy') }, 'Open the Academy'),
           h('button', { class: 'warn', onclick: resetDemo }, 'Reset demo'))),
       h('div', { class: 'pane' },
         h('h2', null, 'Beginner journey · ' + done + ' of ' + j.length + ' done'),
@@ -1291,7 +1802,7 @@ function buildStudio(root) {
     h('div', { class: 'sbar' },
       h('label', { for: 'scsel' }, 'Scenario'), h('select', { id: 'scsel', onchange: e => { stopLive(true); ws.activeScenarioId = e.target.value; ui.sel = null; undo.past = []; undo.future = []; ui.valid = null; save(); renderStudio(); } }),
       h('span', { id: 'screv', class: 'tag' }),
-      h('button', { onclick: newScenario }, 'New'), h('button', { onclick: dupScenario }, 'Duplicate'), h('button', { class: 'warn', onclick: delScenario }, 'Delete'),
+      h('h1', { class: 'sr' }, 'Scenario Studio'), h('button', { onclick: newScenario }, 'New'), h('select', { id: 'tplsel', 'aria-label': 'Scenario template' }, PL.templates().map(t => opt(t.id, t.title))), h('button', { id: 'tplB', onclick: fromTemplate, title: 'Create a new scenario from the chosen template' }, 'From template'), h('button', { onclick: dupScenario }, 'Duplicate'), h('button', { class: 'warn', onclick: delScenario }, 'Delete'),
       h('span', { class: 'mut' }, '|'),
       h('button', { id: 'undoB', onclick: doUndo, title: 'Ctrl+Z' }, 'Undo'), h('button', { id: 'redoB', onclick: doRedo, title: 'Ctrl+Y' }, 'Redo'),
       h('button', { onclick: () => zoomBy(-0.1), 'aria-label': 'Zoom out' }, '−'), h('span', { id: 'zoomL', class: 'mono small' }), h('button', { onclick: () => zoomBy(0.1), 'aria-label': 'Zoom in' }, '+'),
@@ -1302,7 +1813,7 @@ function buildStudio(root) {
     h('div', { class: 'studio' },
       h('aside', { class: 'palette', 'aria-label': 'Card palette' },
         h('h3', null, 'Cards'),
-        h('p', { class: 'small mut' }, 'Drag a card onto the canvas, or press Add to insert it after the selected card.'),
+        h('p', { class: 'small mut' }, 'Drag a card onto the canvas, or press Add to insert it after the selected card (click a card, or Tab to it and press Enter).'),
         Object.entries(groups).map(([g, items]) => [h('div', { class: 'pal-g' }, g), items.map(([k, d]) => h('div', { class: 'pal-item', draggable: 'true', 'data-kind': k, title: d.desc,
           ondragstart: e => { e.dataTransfer.setData('text/plain', k); e.dataTransfer.effectAllowed = 'copy'; } },
           h('span', null, d.label, d.attack ? h('span', { class: 'mut mono' }, ' ' + d.attack) : null),
@@ -1350,7 +1861,7 @@ function renderCanvas() {
     const meta = k.emits ? n.params.host + ' · ' + n.params.eventCount + ' ev · ' + n.params.durationSec + 's' : (n.kind === 'start' || n.kind === 'end' ? '' : n.params.durationSec + 's');
     const el = h('div', { class: 'node' + (ui.sel === n.id ? ' sel' : '') + (active === n.id ? ' active' : '') + (ui.connectFrom === n.id ? ' src' : ''),
       'data-id': n.id, 'data-g': k.group, tabindex: '0', role: 'group',
-      'aria-label': n.params.label + ', ' + k.label + (active === n.id ? ', running now' : '') + '. Arrow keys move, Delete removes, C connects, Ctrl+D duplicates.',
+      'aria-label': n.params.label + ', ' + k.label + (active === n.id ? ', running now' : '') + '. Enter selects, arrow keys move, Delete removes, C connects, Ctrl+D duplicates.',
       style: 'left:' + n.x + 'px;top:' + n.y + 'px' },
       h('div', { class: 'k' }, k.group + (k.attack ? ' · ' + k.attack : '') + (active === n.id ? ' · running' : '')),
       h('div', { class: 'l' }, n.params.label),
@@ -1360,7 +1871,7 @@ function renderCanvas() {
         onclick: e => { e.stopPropagation(); } , onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); beginConnectMode(n.id); } } }) : null);
     el.addEventListener('pointerdown', e => startDrag(e, n.id));
     el.addEventListener('keydown', e => nodeKey(e, n.id));
-    el.addEventListener('focus', () => { if (ui.sel !== n.id) { ui.sel = n.id; document.querySelectorAll('.node.sel').forEach(x => x.classList.remove('sel')); el.classList.add('sel'); renderInspector(); } });
+
     return el;
   }));
   drawEdges();
@@ -1421,6 +1932,7 @@ function nodeKey(e, id) {
     const f = document.querySelector('.node[data-id="' + id + '"]'); if (f) f.focus({ preventScroll: false });
   } else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeNode(id); const s = $('#canvas .node'); if (s) s.focus(); }
   else if (e.key === 'Enter' && ui.connectFrom && ui.connectFrom !== id) { e.preventDefault(); tryConnect(ui.connectFrom, id); }
+  else if ((e.key === 'Enter' || e.key === ' ') && !ui.connectFrom) { e.preventDefault(); ui.sel = id; document.querySelectorAll('.node.sel').forEach(x => x.classList.remove('sel')); e.currentTarget.classList.add('sel'); renderInspector(); toast('Selected "' + n.params.label + '". Palette Add buttons insert after it.'); }
   else if (e.key.toLowerCase() === 'c' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); beginConnectMode(id); }
   else if (e.key.toLowerCase() === 'd' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); duplicateNode(id); }
 }
@@ -1448,7 +1960,7 @@ function renderInspector() {
       numInput('scbg', 'Benign background events', sc.settings.background || 0, 0, PL.LIMITS.maxBackground, v => mutate(s => { s.settings.background = v; })),
       numInput('scdrop', 'Telemetry dropout % (fields go missing)', sc.settings.dropout || 0, 0, PL.LIMITS.maxDropout, v => mutate(s => { s.settings.dropout = v; })),
       h('p', { class: 'small mut' }, sc.nodes.length + ' cards · ' + sc.edges.length + ' connections · ' + budget + ' of ' + PL.LIMITS.maxEvents + ' events budgeted'),
-      h('p', { class: 'small mut' }, 'Select a card to edit it. Keyboard: Tab to a card, arrows move it, C starts a connection, Delete removes, Ctrl+D duplicates, Ctrl+Z undoes.'),
+      h('p', { class: 'small mut' }, 'Select a card to edit it. Keyboard: Tab to a card and press Enter to select it; arrows move it, C starts a connection, Delete removes, Ctrl+D duplicates, Ctrl+Z undoes.'),
       valBox(v));
     return;
   }
@@ -1653,7 +2165,7 @@ function eventDetail(run, ev, opts) {
   opts = opts || {};
   const node = run.scenarioSnapshot ? run.scenarioSnapshot.nodes.find(n => n.id === ev.node_id) : null;
   const kind = node ? PL.KINDS[node.kind] : null;
-  const expected = kind && kind.expected ? kind.expected : ev.event_id === 1 ? PL.KINDS.benign_activity.expected : ev.event_id === 11 ? PL.KINDS.file_activity.expected : PL.KINDS.dns_activity.expected;
+  const expected = kind && kind.expected ? kind.expected : ev.event_id === 1 ? PL.KINDS.benign_activity.expected : ev.event_id === 11 ? PL.KINDS.file_activity.expected : ev.event_id === 13 ? PL.KINDS.registry_observation.expected : PL.KINDS.dns_activity.expected;
   const keys = Array.from(new Set(['EventID', 'Host', ...expected, ...Object.keys(ev.fields), 'ProcessGuid', 'ParentProcessGuid']));
   const valOf = k => k === 'EventID' ? ev.event_id : k === 'Host' ? ev.host : k === 'ProcessGuid' ? ev.process_guid : k === 'ParentProcessGuid' ? ev.parent_guid : ev.fields[k];
   return h('div', null,
@@ -1695,12 +2207,13 @@ function renderTelemetry() {
       h('span', { class: 'tag' }, run.status + ' · ' + run.events.length + ' of ' + run.planned + ' events')),
     h('div', { class: 'row', style: 'margin-bottom:10px' },
       h('input', { id: 'tq', type: 'search', placeholder: 'Search field values', 'aria-label': 'Search field values', value: t.q, oninput: e => { t.q = e.target.value; renderTelemetry(); } }),
-      h('select', { id: 'teid', 'aria-label': 'Event type', onchange: e => { t.eid = e.target.value; renderTelemetry(); } }, opt('', 'All event types', !t.eid), opt('1', '1 · Process creation', t.eid === '1'), opt('11', '11 · File creation', t.eid === '11'), opt('22', '22 · DNS query', t.eid === '22')),
+      h('select', { id: 'teid', 'aria-label': 'Event type', onchange: e => { t.eid = e.target.value; renderTelemetry(); } }, opt('', 'All event types', !t.eid), opt('1', '1 · Process creation', t.eid === '1'), opt('11', '11 · File creation', t.eid === '11'), opt('13', '13 · Registry value set', t.eid === '13'), opt('22', '22 · DNS query', t.eid === '22')),
       h('select', { id: 'thost', 'aria-label': 'Host', onchange: e => { t.host = e.target.value; renderTelemetry(); } }, opt('', 'All hosts', !t.host), PL.HOST_IDS.map(x => opt(x, x, t.host === x))),
       h('select', { id: 'tnode', 'aria-label': 'Scenario card', onchange: e => { t.node = e.target.value; renderTelemetry(); } }, opt('', 'All cards', !t.node), opt('_bg', 'Background traffic', t.node === '_bg'), nodes.map(n => opt(n.id, n.params.label, t.node === n.id))),
       h('button', { id: 'tfreeze', 'aria-pressed': String(!!(t.frozen && t.frozen.runId === run.id)), onclick: () => { t.frozen = t.frozen && t.frozen.runId === run.id ? null : { runId: run.id, n: run.events.length }; renderTelemetry(); } }, t.frozen && t.frozen.runId === run.id ? 'Resume view' : 'Pause view'),
-      h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'tlabels', checked: t.labels, onchange: e => { t.labels = e.target.checked; renderTelemetry(); } }), 'Show training labels'),
+      h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'tlabels', checked: t.labels, onchange: e => { t.labels = e.target.checked; if (t.labels) progress('showedLabels'); renderTelemetry(); } }), 'Show training labels'),
       h('button', { onclick: () => exportJSON('purplelab-events-' + run.id + '.json', { schema: 'purplelab.events', schemaVersion: 1, provenance: 'synthetic', run: run.id, events: evs.map(e => ({ ...e })) }) }, 'Export view')),
+    viewsRow(),
     hidden ? h('p', { class: 'unk small' }, 'View paused: ' + hidden + ' newer events are hidden. Press Resume view to show them.') : null,
     h('div', { class: 'split' },
       h('div', { class: 'tbl' }, h('table', { class: 'stack' },
@@ -1709,7 +2222,7 @@ function renderTelemetry() {
           const node = run.scenarioSnapshot && run.scenarioSnapshot.nodes.find(n => n.id === e.node_id);
           return h('tr', { tabindex: '0', class: e.id === t.selEvent ? 'sel' : '', 'data-eid': e.id, onclick: () => pickEvent(e), onkeydown: k => rowKey(k, e, shown, pickEvent) },
             h('td', { class: 'mono' }, e.seq), h('td', { class: 'mono' }, vtime(e.timestamp)), h('td', { class: 'mono' }, e.host), h('td', { class: 'mono' }, e.event_id),
-            h('td', { class: 'mono' }, e.fields.TargetFilename || e.fields.QueryName || e.fields.Image || '? unknown', e.warnings.length ? h('span', { class: 'unk' }, ' ⚠ missing field') : null),
+            h('td', { class: 'mono' }, e.fields.TargetFilename || e.fields.QueryName || e.fields.TargetObject || e.fields.Image || '? unknown', e.warnings.length ? h('span', { class: 'unk' }, ' ⚠ missing field') : null),
             h('td', null, node ? node.params.label : h('span', { class: 'mut' }, 'background')),
             t.labels ? h('td', { class: run.labels[e.id] === 'suspicious' ? 'err' : 'ok' }, run.labels[e.id] || '') : null);
         }))),
@@ -1717,7 +2230,7 @@ function renderTelemetry() {
         evs.length > 500 ? h('p', { class: 'mut small', style: 'padding:10px' }, 'Showing the first 500 of ' + evs.length + ' matching events. Narrow the filters to see more.') : null),
       h('div', { class: 'pane sticky' }, sel ? [h('h2', null, 'Event ' + sel.seq + ' · ID ' + sel.event_id), eventDetail(run, sel, { labels: t.labels, onPick: pickEvent })] : h('p', { class: 'mut' }, 'Select an event to inspect its normalized fields, provenance, lineage and raw record.'))));
   if (active) { const a = document.getElementById(active); if (a) { a.focus(); if (a.setSelectionRange && a.type === 'search') a.setSelectionRange(a.value.length, a.value.length); } }
-  function pickEvent(e) { t.selEvent = e.id; progress('inspectedEvent'); renderTelemetry(); const r = document.querySelector('tr[data-eid="' + e.id + '"]'); if (r) r.focus({ preventScroll: false }); }
+  function pickEvent(e) { t.selEvent = e.id; progress('inspectedEvent'); if (lineage(run, e).unknown) progress('sawUnknownParent'); renderTelemetry(); const r = document.querySelector('tr[data-eid="' + e.id + '"]'); if (r) r.focus({ preventScroll: false }); }
 }
 function rowKey(k, e, list, pick) {
   if (k.key === 'Enter' || k.key === ' ') { k.preventDefault(); pick(e); }
@@ -1761,7 +2274,7 @@ function renderDetection() {
         h('div', { class: 'fld' }, h('label', { for: 'rdesc' }, 'Description'), h('textarea', { id: 'rdesc', rows: '2', maxlength: '500', oninput: e => editDraft(x => { x.description = e.target.value; }) }, dr.description)),
         h('div', { class: 'row' },
           h('div', { class: 'fld' }, h('label', { for: 'rsev' }, 'Severity'), h('select', { id: 'rsev', onchange: e => editDraft(x => { x.severity = e.target.value; }) }, PL.SEVERITIES.map(s => opt(s, s, s === dr.severity)))),
-          h('fieldset', { class: 'fld', style: 'border:0;padding:0;margin:0 0 8px' }, h('legend', { class: 'small mut' }, 'Event scope'), h('div', { class: 'row' }, [[1, 'Process (1)'], [11, 'File (11)'], [22, 'DNS (22)']].map(([id, t]) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: dr.eventIds.includes(id), onchange: e => editDraft(x => { x.eventIds = e.target.checked ? [...new Set([...x.eventIds, id])].sort((a, b) => a - b) : x.eventIds.filter(y => y !== id); }) }), t))))),
+          h('fieldset', { class: 'fld', style: 'border:0;padding:0;margin:0 0 8px' }, h('legend', { class: 'small mut' }, 'Event scope'), h('div', { class: 'row' }, [[1, 'Process (1)'], [11, 'File (11)'], [13, 'Registry (13)'], [22, 'DNS (22)']].map(([id, t]) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: dr.eventIds.includes(id), onchange: e => editDraft(x => { x.eventIds = e.target.checked ? [...new Set([...x.eventIds, id])].sort((a, b) => a - b) : x.eventIds.filter(y => y !== id); }) }), t))))),
         h('fieldset', { class: 'fld', style: 'border:0;padding:0;margin:0 0 8px' }, h('legend', { class: 'small mut' }, 'ATT&CK tags'), h('div', { class: 'row' }, PL.ATTACK.techniques.map(t => h('label', { class: 'chk', title: t.name }, h('input', { type: 'checkbox', checked: dr.attack.includes(t.id), onchange: e => editDraft(x => { x.attack = e.target.checked ? [...new Set([...x.attack, t.id])] : x.attack.filter(y => y !== t.id); }) }), t.id)))),
         h('h3', { class: 'sec' }, 'Logic'),
         h('p', { class: 'small mut' }, 'A missing field makes a condition unknown, not false. AND is false if any part is false, otherwise unknown if any part is unknown. OR is true if any part is true, otherwise unknown if any part is unknown. NOT keeps unknown as unknown. "exists" is always true or false.'),
@@ -2095,7 +2608,7 @@ function renderCases() {
       h('div', { class: 'pane' }, h('h2', null, 'Timeline'), h('p', { class: 'small mut' }, 'Events of the processes above, in virtual time. Order in time is context, not proof of cause.'),
         timeline.length ? h('table', null, h('thead', null, h('tr', null, ['Run', 'Virtual time', 'Host', 'ID', 'Program / target', ''].map(x => h('th', null, x)))), h('tbody', null, timeline.map(({ run, e }) =>
           h('tr', { class: alerted.has(run.id + '|' + e.id) ? 'sel' : '' }, h('td', { class: 'mono' }, run.id.slice(-6)), h('td', { class: 'mono' }, vtime(e.timestamp)), h('td', { class: 'mono' }, e.host), h('td', { class: 'mono' }, e.event_id),
-            h('td', { class: 'mono' }, (alerted.has(run.id + '|' + e.id) ? '▲ ' : '') + (e.fields.TargetFilename || e.fields.QueryName || e.fields.Image || '? unknown')), h('td', null, h('button', { class: 'sm', onclick: () => openEv(run, e) }, 'Open')))))) : h('p', { class: 'small mut' }, 'Nothing yet.')));
+            h('td', { class: 'mono' }, (alerted.has(run.id + '|' + e.id) ? '▲ ' : '') + (e.fields.TargetFilename || e.fields.QueryName || e.fields.TargetObject || e.fields.Image || '? unknown')), h('td', null, h('button', { class: 'sm', onclick: () => openEv(run, e) }, 'Open')))))) : h('p', { class: 'small mut' }, 'Nothing yet.')));
   }
   fill(root,
     h('div', { class: 'row', style: 'margin-bottom:10px' }, h('h1', { style: 'margin:0 12px 0 0' }, 'SOC cases'), h('button', { class: 'pri', onclick: () => { const c2 = newCase(null); if (c2) { u.sel = c2.id; u.node = null; renderCases(); $('#ctitle').focus(); } } }, 'New case')),
@@ -2142,6 +2655,165 @@ function renderCoverage() {
   if (keep) { const k = document.querySelector('[data-tid="' + keep + '"]'); if (k) k.focus(); }
 }
 
+// ---------- scenario templates ----------
+function fromTemplate() {
+  if (ws.scenarios.length >= PL.LIMITS.maxScenarios) return toast('Scenario limit reached. Delete one first.', 'w');
+  stopLive(true);
+  const id = $('#tplsel').value, sc = PL.fromTemplate(id);
+  sc.id = uid('sc'); sc.revision = 0; sc.dirty = true;
+  ws.scenarios.push(sc); ws.activeScenarioId = sc.id; ui.sel = null; undo.past = []; undo.future = []; ui.valid = null; save(); renderStudio();
+  toast('New scenario from template: ' + sc.title + '. ' + (sc.objectives || ''));
+}
+
+// ---------- saved telemetry views ----------
+function viewsRow() {
+  const t = ui.tel, views = ws.settings.savedViews || (ws.settings.savedViews = []);
+  const filters = { q: t.q, eid: t.eid, host: t.host, node: t.node };
+  return h('div', { class: 'row', style: 'margin-bottom:10px' },
+    h('label', { for: 'vsel' }, 'Saved views'),
+    h('select', { id: 'vsel' }, views.length ? views.map((v, i) => opt(String(i), v.name)) : opt('', 'none yet')),
+    h('button', { class: 'sm', disabled: !views.length, onclick: () => { const v = views[Number($('#vsel').value)]; if (!v) return; Object.assign(t, { q: '', eid: '', host: '', node: '' }, v.filters); renderTelemetry(); toast('Applied view "' + v.name + '".'); } }, 'Apply'),
+    h('button', { class: 'sm warn', disabled: !views.length, onclick: () => { const i = Number($('#vsel').value); const v = views[i]; if (!v) return; views.splice(i, 1); save(); renderTelemetry(); toast('Deleted view "' + v.name + '".'); } }, 'Delete'),
+    h('input', { id: 'vname', placeholder: 'Name for current filters', 'aria-label': 'Name for a new saved view', maxlength: '60' }),
+    h('button', { class: 'sm', id: 'vsave', onclick: () => {
+      const name = $('#vname').value.trim();
+      if (!Object.values(filters).some(Boolean)) return toast('Pick at least one filter before saving a view.', 'w');
+      if (!name) return toast('Give the view a name.', 'w');
+      if (views.length >= 30) return toast('View limit reached. Delete one first.', 'w');
+      views.push({ name, filters }); save(); renderTelemetry(); toast('Saved view "' + name + '".');
+    } }, 'Save view'));
+}
+
+// ---------- Academy ----------
+const LESSON_PAGE = { 'safe-scope': 'studio', 'attack-basics': 'attack', 'sysmon-process': 'telemetry', 'build-replay': 'studio', 'filtering': 'telemetry', 'visual-rules': 'detection',
+  'false-positives': 'detection', 'investigate': 'cases', 'missing-telemetry': 'studio', 'coverage-report': 'reports', 'capstone': 'studio' };
+const narr = { playing: false, para: -1, rate: 1, step: 0, timer: null };
+function lessonRec(id) { const L = ws.academy.lessons; return L[id] || (L[id] = { manual: [], quizAttempts: [], hints: 0, updatedAt: nowISO() }); }
+function localVoice() {
+  try { if (!('speechSynthesis' in window)) return null; return speechSynthesis.getVoices().find(v => v.localService && /^en/i.test(v.lang)) || speechSynthesis.getVoices().find(v => v.localService) || null; } catch (e) { return null; }
+}
+function stopNarration() { narr.playing = false; narr.para = -1; try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) { /* ignore */ } clearInterval(narr.timer); narr.timer = null; }
+function speakFrom(lesson, i) {
+  const v = localVoice();
+  if (!v || i >= lesson.concept.length) { stopNarration(); markPara(); return; }
+  narr.playing = true; narr.para = i; markPara();
+  const u = new SpeechSynthesisUtterance(lesson.concept[i]);
+  u.voice = v; u.rate = narr.rate;
+  u.onend = () => { if (narr.playing && narr.para === i) speakFrom(lesson, i + 1); };
+  u.onerror = () => { stopNarration(); markPara(); };
+  speechSynthesis.speak(u);
+}
+function markPara() { document.querySelectorAll('.transcript p').forEach((p, i) => p.classList.toggle('reading', i === narr.para)); const b = $('#narrB'); if (b) b.textContent = narr.playing ? 'Stop narration' : 'Play narration'; }
+function renderAcademy() {
+  const root = $('#p-academy'), A = globalThis.PLAcademy;
+  const selId = ui.ac && A.LESSONS.some(l => l.id === ui.ac.sel) ? ui.ac.sel : A.LESSONS[0].id;
+  ui.ac = Object.assign({ sel: selId, answers: {}, graded: null }, ui.ac, { sel: selId });
+  const lesson = A.LESSONS.find(l => l.id === selId), st = A.lessonState(ws, lesson), rec = lessonRec(lesson.id);
+  const states = A.LESSONS.map(l => [l, A.lessonState(ws, l)]);
+  const doneCount = states.filter(x => x[1].done).length;
+  const keep = document.activeElement && document.activeElement.id;
+  const voice = localVoice();
+  const step = Math.min(narr.step, lesson.diagram.length - 1);
+  const graded = ui.ac.graded && ui.ac.graded.lesson === lesson.id ? ui.ac.graded : null;
+  const pick = id => { stopNarration(); narr.step = 0; ui.ac.sel = id; ui.ac.answers = {}; ui.ac.graded = null; renderAcademy(); const h1 = $('#p-academy h1'); if (h1) h1.focus(); };
+  fill(root,
+    h('div', { class: 'split', style: 'grid-template-columns:250px minmax(0,1fr)' },
+      h('div', { class: 'col' },
+        h('p', { class: 'small mut' }, doneCount + ' of ' + A.LESSONS.length + ' lessons complete'),
+        h('div', { class: 'alist', role: 'list', 'aria-label': 'Lessons' },
+          states.map(([l, s]) => h('button', { role: 'listitem', id: 'les-' + l.id, 'aria-pressed': String(l.id === lesson.id), onclick: () => pick(l.id) },
+            h('div', null, l.n + '. ' + l.title), h('div', { class: 'small ' + (s.done ? 'ok' : 'mut') }, s.done ? '✓ complete' : s.tasksDone + '/' + s.tasks.length + ' tasks · quiz ' + (s.best === null ? 'not taken' : s.best + '/' + l.quiz.length)))),
+          A.LOCKED.map(l => h('button', { disabled: true, title: l.why }, h('div', null, l.n + '. ' + l.title), h('div', { class: 'small mut' }, 'Not available: ' + l.why))))),
+      h('div', { class: 'col' },
+        h('div', { class: 'pane' },
+          h('h1', { style: 'font-size:26px' }, 'Lesson ' + lesson.n + ' · ' + lesson.title),
+          h('p', null, lesson.goal),
+          h('p', { class: 'small mut' }, 'About ' + Math.max(1, Math.round(A.words(lesson) / 200)) + ' min to read, plus the exercise. ' + (st.done ? '✓ Lesson complete.' : '')),
+          h('div', { class: 'diagram', role: 'group', 'aria-label': 'Diagram, step ' + (step + 1) + ' of ' + lesson.diagram.length },
+            h('ol', { class: 'dsteps' }, lesson.diagram.map(([t, c], i) => h('li', { class: i === step ? 'on' : i < step ? 'past' : '' }, h('b', null, t)))),
+            h('p', { class: 'dcap', 'aria-live': 'polite' }, h('b', null, lesson.diagram[step][0] + ': '), lesson.diagram[step][1]),
+            h('div', { class: 'row' },
+              h('button', { class: 'sm', id: 'dback', disabled: step === 0, onclick: () => { narr.step = step - 1; renderAcademy(); } }, 'Back'),
+              h('button', { class: 'sm', id: 'dplay', onclick: () => {
+                if (narr.timer) { clearInterval(narr.timer); narr.timer = null; renderAcademy(); return; }
+                narr.step = 0; narr.timer = setInterval(() => { if (ui.page !== 'academy' || narr.step >= lesson.diagram.length - 1) { clearInterval(narr.timer); narr.timer = null; } else narr.step++; renderAcademy(); }, 2500); renderAcademy();
+              } }, narr.timer ? 'Stop diagram' : 'Play diagram'),
+              h('button', { class: 'sm', id: 'dnext', disabled: step >= lesson.diagram.length - 1, onclick: () => { narr.step = step + 1; renderAcademy(); } }, 'Next'))),
+          h('div', { class: 'row sec' },
+            h('button', { id: 'narrB', disabled: !voice, onclick: () => { if (narr.playing) { stopNarration(); markPara(); } else { try { speechSynthesis.cancel(); } catch (e) { /* */ } speakFrom(lesson, 0); } } }, narr.playing ? 'Stop narration' : 'Play narration'),
+            h('label', { for: 'nrate' }, 'Speed'),
+            h('select', { id: 'nrate', onchange: e => { narr.rate = Number(e.target.value); if (narr.playing) { const i = narr.para; speechSynthesis.cancel(); narr.playing = false; speakFrom(lesson, i); } } }, ['0.75', '1', '1.25', '1.5'].map(r => opt(r, r + '×', String(narr.rate) === r))),
+            h('span', { class: 'small mut' }, voice ? 'Uses a voice built into your device; nothing is sent anywhere.' : 'No offline voice on this device, so narration is off. The transcript below is the full narration.')),
+          h('h3', { class: 'sec' }, 'Transcript'),
+          h('div', { class: 'transcript' }, lesson.concept.map((t, i) => h('p', { class: i === narr.para ? 'reading' : '' }, t)))),
+        h('div', { class: 'pane' }, h('h2', null, 'Exercise'),
+          h('ul', { class: 'steps' }, st.tasks.map(t => h('li', null,
+            h('span', { class: 'st ' + (t.done ? 'done' : 'todo') }, t.done ? '✓ Done' : t.manual ? 'To do' : 'Not yet'),
+            h('span', { class: 'tx' }, t.text),
+            t.manual ? h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'man-' + t.id, checked: t.done, onchange: e => { rec.manual = e.target.checked ? [...new Set([...rec.manual, t.id])] : rec.manual.filter(x => x !== t.id); rec.updatedAt = nowISO(); save(); renderAcademy(); } }), 'Mark done')
+              : h('button', { class: 'sm', onclick: () => go(LESSON_PAGE[lesson.id]) }, 'Go')))),
+          h('p', { class: 'small mut' }, 'Tasks are checked from what is saved in your workspace, so they tick themselves when the work is really there.'),
+          h('div', { class: 'sec' }, h('h3', null, 'Hints (' + Math.min(rec.hints, lesson.hints.length) + ' of ' + lesson.hints.length + ' shown)'),
+            h('ol', { class: 'small' }, lesson.hints.slice(0, rec.hints).map(x => h('li', null, x))),
+            rec.hints < lesson.hints.length ? h('button', { class: 'sm', id: 'hintB', onclick: () => { rec.hints++; rec.updatedAt = nowISO(); save(); renderAcademy(); } }, 'Show next hint') : null),
+          h('dl', { class: 'kv sec', style: 'grid-template-columns:150px minmax(0,1fr)' }, h('dt', null, 'Expected result'), h('dd', { style: 'font-family:inherit' }, lesson.expected), h('dt', null, 'Troubleshooting'), h('dd', { style: 'font-family:inherit' }, lesson.trouble))),
+        h('div', { class: 'pane' }, h('h2', null, 'Knowledge check'),
+          h('p', { class: 'small mut' }, 'Pass mark ' + st.passMark + ' of ' + lesson.quiz.length + '. Best so far: ' + (st.best === null ? 'not taken' : st.best + ' of ' + lesson.quiz.length) + ' in ' + st.attempts + ' attempt(s).'),
+          h('form', { id: 'quiz', onsubmit: e => {
+            e.preventDefault();
+            const ans = lesson.quiz.map((q, i) => ui.ac.answers[i]);
+            if (ans.some(a => a === undefined)) return toast('Answer every question first.', 'w');
+            const g = globalThis.PLAcademy.gradeQuiz(lesson, ans);
+            rec.quizAttempts.push({ at: nowISO(), score: g.score, total: g.total }); rec.updatedAt = nowISO(); save(true);
+            ui.ac.graded = Object.assign({ lesson: lesson.id }, g); renderAcademy();
+            toast('Score ' + g.score + ' of ' + g.total + (g.score >= st.passMark ? ': passed.' : ': not yet. Read the explanations and try again.'));
+          } },
+            lesson.quiz.map((q, i) => h('fieldset', { class: 'quizq' }, h('legend', null, (i + 1) + '. ' + q.q),
+              q.options.map((o, j) => h('label', { class: 'chk qopt' }, h('input', { type: 'radio', name: 'q' + i, value: String(j), checked: ui.ac.answers[i] === j, onchange: () => { ui.ac.answers[i] = j; } }), o)),
+              graded ? h('p', { class: 'small ' + (graded.results[i].correct ? 'ok' : 'err') }, (graded.results[i].correct ? '✓ Correct. ' : '✗ Not quite. The answer is "' + q.options[q.answer] + '". ') + q.why) : null)),
+            h('div', { class: 'row' }, h('button', { class: 'pri', type: 'submit', id: 'quizB' }, graded ? 'Submit again' : 'Check answers'),
+              graded ? h('button', { type: 'button', onclick: () => { ui.ac.answers = {}; ui.ac.graded = null; renderAcademy(); } }, 'Clear answers') : null))),
+        st.done ? h('div', { class: 'banner', role: 'status' }, '✓ Lesson ' + lesson.n + ' complete. ', (() => { const nx = A.LESSONS.find(l => !A.lessonState(ws, l).done); return nx ? h('button', { class: 'sm', onclick: () => pick(nx.id) }, 'Next lesson: ' + nx.title) : 'Every lesson is complete.'; })()) : null)));
+  if (keep) { const k = document.getElementById(keep); if (k) k.focus({ preventScroll: true }); }
+}
+if ('speechSynthesis' in window) { try { speechSynthesis.onvoiceschanged = () => { if (ui.page === 'academy') renderAcademy(); }; } catch (e) { /* ignore */ } }
+
+// ---------- Reports ----------
+function renderReports() {
+  const root = $('#p-reports'), RP = globalThis.PLReport;
+  ui.rp = Object.assign({ scope: 'workspace', runId: ws.runs[0] ? ws.runs[0].id : '', caseId: ws.cases[0] ? ws.cases[0].id : '', users: true, hosts: false, raw: true, title: '' }, ui.rp);
+  const u = ui.rp;
+  if (u.scope === 'case' && !ws.cases.some(c => c.id === u.caseId)) u.caseId = ws.cases[0] ? ws.cases[0].id : '';
+  if (u.scope === 'run' && !ws.runs.some(r => r.id === u.runId)) u.runId = ws.runs[0] ? ws.runs[0].id : '';
+  let rep = null, err = null;
+  try { rep = RP.buildReport(ws, { scope: u.scope, runId: u.runId, caseId: u.caseId, redact: { users: u.users, hosts: u.hosts }, includeRaw: u.raw, title: u.title.trim() }); } catch (e) { err = e.message; }
+  const keep = document.activeElement && document.activeElement.id;
+  const stamp = new Date().toISOString().slice(0, 10);
+  const mark = () => { progress('reportExported'); if (u.scope === 'case') progress('reportExportedCase'); };
+  fill(root, h('h1', null, 'Reports'),
+    h('p', { class: 'mut' }, 'An evidence-based report for someone who was not there: scope, exact rule versions, source records, recorded tests, coverage counts, inconclusive results and limitations. Every report carries a synthetic-data watermark.'),
+    h('div', { class: 'split', style: 'grid-template-columns:320px minmax(0,1fr)' },
+      h('div', { class: 'pane col' },
+        h('div', { class: 'fld' }, h('label', { for: 'rpscope' }, 'Scope'), h('select', { id: 'rpscope', onchange: e => { u.scope = e.target.value; renderReports(); } },
+          opt('workspace', 'Whole workspace', u.scope === 'workspace'), opt('run', 'One run', u.scope === 'run'), opt('case', 'One case', u.scope === 'case'))),
+        u.scope === 'run' ? h('div', { class: 'fld' }, h('label', { for: 'rprun' }, 'Run'), h('select', { id: 'rprun', onchange: e => { u.runId = e.target.value; renderReports(); } }, ws.runs.map(r => opt(r.id, r.scenarioTitle.slice(0, 40) + ' · ' + r.status, r.id === u.runId)))) : null,
+        u.scope === 'case' ? h('div', { class: 'fld' }, h('label', { for: 'rpcase' }, 'Case'), h('select', { id: 'rpcase', onchange: e => { u.caseId = e.target.value; renderReports(); } }, ws.cases.map(c => opt(c.id, c.title.slice(0, 50), c.id === u.caseId)))) : null,
+        h('div', { class: 'fld' }, h('label', { for: 'rptitle' }, 'Title (optional)'), h('input', { id: 'rptitle', value: u.title, maxlength: '120', onchange: e => { u.title = e.target.value; renderReports(); } })),
+        h('fieldset', { style: 'border:0;padding:0;margin:0' }, h('legend', { class: 'small mut' }, 'Redaction and content'),
+          h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'rpusers', checked: u.users, onchange: e => { u.users = e.target.checked; renderReports(); } }), 'Replace user names'), h('br'),
+          h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'rphosts', checked: u.hosts, onchange: e => { u.hosts = e.target.checked; renderReports(); } }), 'Replace host names'), h('br'),
+          h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'rpraw', checked: u.raw, onchange: e => { u.raw = e.target.checked; renderReports(); } }), 'Include raw source records')),
+        rep ? h('p', { class: 'small mut' }, rep.data.alerts.length + ' alerts, ' + rep.data.sources.length + ' source records, ' + rep.data.rules.length + ' rule versions, ' + rep.data.evaluations.length + ' recorded tests. ' + rep.data.redaction.valuesReplaced + ' values replaced by redaction.') : null,
+        err ? h('p', { class: 'err small', role: 'alert' }, err) : null,
+        h('div', { class: 'row' },
+          h('button', { class: 'pri', id: 'rphtml', disabled: !rep, onclick: async () => { await exportText('purplelab-report-' + stamp + '.html', rep.html); mark(); } }, dl ? 'Download HTML' : 'Copy HTML'),
+          h('button', { id: 'rpjson', disabled: !rep, onclick: async () => { await exportText('purplelab-report-' + stamp + '.json', rep.json); mark(); } }, dl ? 'Download JSON' : 'Copy JSON')),
+        h('p', { class: 'small mut' }, 'The HTML file has no scripts and opens in any browser; print it to PDF from there if you need one.')),
+      h('div', { class: 'pane' }, h('h2', null, 'Preview'),
+        rep ? h('iframe', { id: 'rpframe', title: 'Report preview', sandbox: '', srcdoc: rep.html, class: 'rpframe' }) : h('p', { class: 'mut' }, err || 'Nothing to preview.'))));
+  if (keep) { const k = document.getElementById(keep); if (k) k.focus(); }
+}
+
 // ---------- ATT&CK subset ----------
 function renderAttack() {
   const root = $('#p-attack'), u = ui.att, q = u.q.toLowerCase();
@@ -2157,7 +2829,7 @@ function renderAttack() {
       h('input', { id: 'atq', type: 'search', placeholder: 'Search ID or name', 'aria-label': 'Search techniques', value: u.q, oninput: e => { u.q = e.target.value; renderAttack(); } }),
       h('select', { 'aria-label': 'Tactic', onchange: e => { u.tactic = e.target.value; renderAttack(); } }, opt('', 'All tactics', !u.tactic), tactics.map(t => opt(t, t, u.tactic === t)))),
     h('div', { class: 'split' },
-      h('div', { class: 'alist' }, list.map(t => h('button', { 'aria-pressed': String(sel && t.id === sel.id), onclick: () => { u.sel = t.id; renderAttack(); } }, h('b', { class: 'mono' }, t.id), ' ' + t.name, h('div', { class: 'small mut' }, t.tactics.join(', '))))),
+      h('div', { class: 'alist' }, list.map(t => h('button', { 'aria-pressed': String(sel && t.id === sel.id), onclick: () => { u.sel = t.id; progress('viewedAttack'); renderAttack(); } }, h('b', { class: 'mono' }, t.id), ' ' + t.name, h('div', { class: 'small mut' }, t.tactics.join(', '))))),
       sel ? h('div', { class: 'pane' }, h('h2', null, sel.id + ' · ' + sel.name),
         h('dl', { class: 'kv' }, h('dt', null, 'Tactics'), h('dd', null, sel.tactics.join(', ')), h('dt', null, 'Platforms'), h('dd', null, sel.platforms.join(', ')), h('dt', null, 'Source'), h('dd', null, h('a', { href: sel.url, target: '_blank', rel: 'noopener noreferrer' }, sel.url))),
         sel.note ? h('p', { class: 'small unk sec' }, sel.note) : null,
@@ -2230,7 +2902,7 @@ async function applyImport() {
   if (!next.scenarios.length) next.scenarios.push(PL.beginnerScenario());
   if (!next.scenarios.some(s => s.id === next.activeScenarioId)) next.activeScenarioId = next.scenarios[0].id;
   next.settings = Object.assign({ reducedMotion: 'system', speed: 20 }, next.settings); next.progress = next.progress || {};
-  next.cases = next.cases || []; next.evaluations = next.evaluations || [];
+  next.cases = next.cases || []; next.evaluations = next.evaluations || []; next.academy = next.academy || { lessons: {} };
   ws = next; undo.past = []; undo.future = []; ui.sel = null; ui.det.ruleId = ws.rules[0] ? ws.rules[0].id : null; ui.det.result = null; ui.tel.runId = null; ui.al.sel = null;
   save(true); applyMotion(); toast('Backup imported.'); render();
 }
@@ -2244,6 +2916,7 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); doUndo(); }
   else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); doRedo(); }
 });
+$('#skip').addEventListener('click', () => focusHeading());
 $('#collapse').addEventListener('click', () => { const s = $('#shell'); s.classList.toggle('collapsed'); $('#collapse').setAttribute('aria-expanded', String(!s.classList.contains('collapsed'))); });
 window.addEventListener('hashchange', route);
 if (window.claude && typeof window.claude.use === 'function') window.claude.use('downloads').then(d => { dl = d; if (ui.page === 'workspace') renderWorkspace(); }).catch(() => {});

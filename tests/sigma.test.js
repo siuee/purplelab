@@ -11,6 +11,6 @@ test('Sigma exports parse and validate with pySigma', { skip: !fs.existsSync(py)
   try { out = execFileSync(py, ['-I', path.join(__dirname, 'sigma_check.py'), tmp], { encoding: 'utf8' }); }
   catch (e) { assert.fail(e.stdout + e.stderr); }
   const lines = out.trim().split('\n');
-  assert.equal(lines.length, 9);
+  assert.equal(lines.length, 10);
   assert.ok(lines.every(l => l.startsWith('ok')), out);
 });
